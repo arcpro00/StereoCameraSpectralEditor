@@ -25,7 +25,7 @@ def remove(z, m, strength, repair):
     return z * strength
 
 
-def component(x, offset, rate, s, strength=1, repair=0, fade_edges=True):
+def component(x, offset, rate, s, strength=1, repair=0, fade_edges=True, anchors=None):
     f, _, z = spectrum(x, rate)
     m = np.abs(z)
     p = pan(m)
@@ -34,7 +34,11 @@ def component(x, offset, rate, s, strength=1, repair=0, fade_edges=True):
         & (p >= s.stereo[0])
         & (p <= s.stereo[1])
     )
-    delta = remove(z, m, strength, repair) * mask
+    if anchors:
+        times = offset + np.arange(z.shape[-1]) * HOP
+        delta = (z - repair * reconstruct(anchors, times)) * strength * mask
+    else:
+        delta = remove(z, m, strength, repair) * mask
     y = signal.istft(delta, rate, nperseg=WINDOW, noverlap=WINDOW - HOP)[1].T[: len(x)]
     t = np.arange(len(x)) + offset
     if not fade_edges:
@@ -57,3 +61,29 @@ def overview(file, columns=1000):
             np.rint((pan(m) + 1) * 50).astype(int), weights=freq[:, j], minlength=101
         )
     return tuple(20 * np.log10(a / max(a.max(), 1e-9) + 1e-6) for a in (freq, stereo))
+
+
+def anchor(x, offset, rate, left):
+    # Only complete Hann windows outside the damaged interval contribute.
+    z = spectrum(x, rate)[2][..., 2:-2]
+    edge = -1 if left else 0
+    center = offset + len(x) - WINDOW // 2 if left else offset + WINDOW // 2
+    # Pool inter-frame phase increments across channels to retain stereo phase.
+    advance = np.angle((z[..., 1:] * z[..., :-1].conj()).sum(axis=(0, 2)))
+    magnitude = np.median(abs(z), axis=-1)
+    return center, magnitude, np.angle(z[..., edge]), advance
+
+
+def reconstruct(anchors, times):
+    def predict(item):
+        center, mag, phase, advance = item
+        return mag[..., None] * np.exp(
+            1j * (phase[..., None] + advance[:, None] * ((times - center) / HOP))
+        )
+
+    if len(anchors) == 1:
+        return predict(anchors[0])
+    left, right = anchors
+    weight = np.clip((times - left[0]) / (right[0] - left[0]), 0, 1)
+    weight = weight * weight * (3 - 2 * weight)
+    return predict(left) * (1 - weight) + predict(right) * weight

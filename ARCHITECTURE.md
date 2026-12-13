@@ -112,3 +112,23 @@
   given comparable edit density and cache availability.
 - Keep chunk size configurable and determine an appropriate
   default through benchmarking.
+## Restoration processing and compatibility
+
+SQLite restoration/version pairs identify temporal median (1) or inpainting
+(2). Database user_version 1 marks the one-time conversion. Use SQLite
+online backup to a timestamped sibling before upgrading populated databases.
+Commit the row changes and marker together. Reject unknown algorithm pairs.
+
+For inpainting, read 2048 frames on each available side aligned outward to
+the 256-frame hop grid. Apply only earlier edits to these windows. Estimate
+per-channel median bin magnitudes and stereo-shared phase increments from
+complete STFT frames. Propagate boundary phases to absolute frame positions
+and crossfade the complex predictions with a smoothstep curve. Subtract
+removal times the masked difference between original and restoration-scaled
+prediction through the existing inverse STFT and time fades. Use the sole
+available prediction or fall back to median if both windows are unavailable.
+
+Memoize boundary estimates by edit within each chunk computation. Propagate
+invalidation across the full output of later inpainting edits when their
+context changes. Bulk changes clear the session cache. Temporary replacements
+bypass committed chunk caches and retain the original application order.

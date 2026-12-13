@@ -142,3 +142,21 @@ These represent logical application interfaces, not necessarily HTTP endpoints.
 - Database stores edit instructions rather than raw audio.
 - Temporary selections and playback state are stored in memory.
 - Cached audio must be invalidated when dependent edits change.
+## Spectral inpainting
+
+- Offer Spectral Inpainting and Temporal Median per edit. New desktop edits
+  default to inpainting with removal 1 and restoration 0.5.
+- Estimate missing musical components from adjacent audio, preserving stereo
+  phase relationships, selection boundaries and unselected components.
+  Use one-sided prediction near file edges and median restoration if neither
+  side supplies sufficient context. Restoration zero means removal only.
+- Preview a selected saved edit by temporarily replacing it in application
+  order. Previewing a new edit appends it temporarily. Neither writes edits.
+- Back up populated legacy databases before a one-time atomic conversion of
+  positive-restoration edits to inpainting. Preserve all other parameters,
+  timestamps, IDs, order and enabled state. Persist subsequent method choices,
+  including bulk changes to positive-restoration edits in one session.
+- Play, preview, commit and update accept a restoration method. Preview
+  operations optionally take an edit ID to replace. Expose a session-wide
+  method setter. Verify recovery against known clean harmonic mixtures,
+  preview/render equivalence and legacy database rollback.

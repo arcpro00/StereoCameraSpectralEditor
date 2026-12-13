@@ -14,8 +14,11 @@ Choose a playback mode and use Play range or Play all. Dragging during
 solo, inverse or preview updates the filter within the original playback
 interval. Stop ends playback.
 
-Set Remove and Restore between 0 and 1. Preview mode auditions both controls
-on top of saved edits. Commit adds a new edit. To revise one, choose it
+New desktop edits start with Spectral Inpainting, Remove 1 and Restore 0.5.
+Remove controls attenuation and Restore mixes reconstructed audio into the
+removed portion. Both range from 0 to 1. Preview auditions a new edit after
+saved edits. With a saved edit selected, Preview temporarily replaces it in
+order. Choose Update to save that change or New edit to preview an addition. Commit adds a new edit. To revise one, choose it
 from the edit list, adjust the rectangle or strengths and click Update.
 Delete removes the chosen edit. Render WAV writes all saved edits to a
 new 32-bit floating-point stereo WAV at the source sample rate.
@@ -66,7 +69,7 @@ Selection changes can also be made from the UI during playback.
 
 The stereo mask uses relative channel magnitudes per STFT bin. A 1024-frame
 Hann window advances by 256 frames. Removal fades over 3 ms inside each
-edge. Restoration retains a fraction of the local nine-frame median
+edge. Temporal Median retains a fraction of the local nine-frame median
 magnitude with the original phase. It targets brief transients over steady
 tones. It can retain sustained noise and cannot recover instruments hidden
 completely by other sounds. The plots sample up to 1000 source windows,
@@ -78,3 +81,27 @@ Run `uv run pytest -q`, `uv run ruff check .` and
 headless tests. Run `uv run python benchmarks/audio.py` to compare chunk
 sizes on a synthetic one-minute 48 kHz recording. Timings exclude device
 latency and UI drawing.
+
+
+## Inpainting and existing recordings
+
+On first launch with existing sessions the editor backs up the database as
+`~/.stereo-camera/sessions.sqlite.<timestamp>.bak` and switches saved edits
+with Restore above zero to Spectral Inpainting. Disabled edits stay disabled.
+To revert, select Temporal Median and click **Apply method to all restorations**
+for the current recording. This immediately saves the choice for every edit
+with positive Restore, including disabled ones. Alternatively select one edit,
+choose a method, preview, and click Update. Re-export to hear changes in a WAV.
+
+Inpainting predicts sustained frequency components from audio just outside
+the selection. Place the time edges in clean audio. Long gaps, changing pitch
+and noisy boundaries can produce fading or incorrect tones. If neither side
+has a full context window, processing uses Temporal Median.
+
+Python callers can pass `restoration_method="inpainting"` or
+`"temporal median"` to play, preview_edit, commit_edit and update_edit.
+Omitting it preserves the existing method on update and defaults to median
+for other calls. Preview playback and preview_edit accept `replace_id` for
+temporary replacement. `set_restoration_method(sid, restoration_method)`
+persists the session-wide conversion. Edit records expose restoration_method
+and version.

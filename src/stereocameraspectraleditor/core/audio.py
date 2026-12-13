@@ -8,8 +8,8 @@ from threading import RLock
 import numpy as np
 import soundfile as sf
 
-from .dsp import CONTEXT, component
-from .store import Edit, EditStore, Selection
+from .dsp import CONTEXT, HOP, anchor, component
+from .store import PAINT, Edit, EditStore, Selection, version
 
 
 @dataclass(frozen=True)
@@ -86,6 +86,15 @@ class Session:
                 if (
                     later.enabled
                     and later.edit_order > e.edit_order
+                    and later.restoration_method == PAINT
+                    and later.restoration
+                    and s.start - CONTEXT - HOP < b
+                    and s.end + CONTEXT + HOP > a
+                ):
+                    a, b = min(a, s.start), max(b, s.end)
+                if (
+                    later.enabled
+                    and later.edit_order > e.edit_order
                     and s.start < b + CONTEXT
                     and s.end > a - CONTEXT
                 ):
@@ -99,17 +108,18 @@ class Session:
         x = self.file.read(b - max(0, a), dtype="float32", fill_value=0)
         return np.pad(x, ((max(0, -a), 0), (0, 0))) if a < 0 else x
 
-    def process(self, a, b, extra=None):
-        # Walk dependencies backwards, expanding the input only for relevant edits.
+    def process(self, a, b, extra=None, limit=None, memo=None):
+        if memo is None:
+            memo = {}
         left, right = a, b
         stages = []
-        if extra:
-            stages.append(extra)
-            left -= CONTEXT
-            right += CONTEXT
-        limit = None
         while True:
             edits = self.store.query(max(0, left), min(self.meta.frames, right))
+            if extra:
+                edits = [item for item in edits if item.id != extra.id]
+                if extra.selection.start < right and extra.selection.end > left:
+                    edits.append(extra)
+                    edits.sort(key=lambda item: item.edit_order)
             e = next(
                 (e for e in reversed(edits) if limit is None or e.edit_order < limit),
                 None,
@@ -122,8 +132,30 @@ class Session:
             right += CONTEXT
         x = self.read(left, right)
         for e in reversed(stages):
+            anchors = None
+            if e.restoration_method == PAINT and e.restoration and e.removal:
+                if e.id not in memo:
+                    points = []
+                    before = e.selection.start // HOP * HOP - CONTEXT
+                    after = (e.selection.end + HOP - 1) // HOP * HOP
+                    for start, is_left in ((before, True), (after, False)):
+                        if 0 <= start and start + CONTEXT <= self.meta.frames:
+                            samples = self.process(
+                                start, start + CONTEXT, extra, e.edit_order, memo
+                            )
+                            points.append(
+                                anchor(samples, start, self.meta.rate, is_left)
+                            )
+                    memo[e.id] = points
+                anchors = memo[e.id]
             x -= component(
-                x, left, self.meta.rate, e.selection, e.removal, e.restoration
+                x,
+                left,
+                self.meta.rate,
+                e.selection,
+                e.removal,
+                e.restoration,
+                anchors=anchors,
             )
             x = x[CONTEXT:-CONTEXT]
             left += CONTEXT
@@ -134,8 +166,27 @@ class Session:
         b = min(a + self.size, self.meta.frames)
         if mode == "original":
             return self.read(a, b)
-        if mode == "preview" and selection.start < b and selection.end > a:
-            return self.process(a, b, Edit(0, selection, *params, 0))
+        if mode == "preview":
+            removal, restore, method, replace_id = params
+            order = (
+                self.store.edits[replace_id].edit_order
+                if replace_id is not None
+                else float("inf")
+            )
+            return self.process(
+                a,
+                b,
+                Edit(
+                    replace_id or 0,
+                    selection,
+                    removal,
+                    restore,
+                    order,
+                    True,
+                    method,
+                    version(method),
+                ),
+            )
         if mode in ("solo", "inverse"):
             x = self.process(a - CONTEXT, b + CONTEXT)
             y = component(x, a - CONTEXT, self.meta.rate, selection, fade_edges=False)[

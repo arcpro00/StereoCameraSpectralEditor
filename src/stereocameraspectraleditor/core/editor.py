@@ -5,7 +5,7 @@ import numpy as np
 from . import render as exporter
 from .audio import Session
 from .player import Player
-from .store import Selection, database
+from .store import MEDIAN, Selection, database, version
 
 
 def bounds(pair, low, high):
@@ -89,31 +89,84 @@ class Editor:
         s.selection = self._selection(s, Selection(v.start, v.end, frequency, stereo))
         return s.selection
 
-    def play(self, sid, start, end, mode="edited", removal=1, restoration=0):
+    def set_restoration_method(self, sid, restoration_method):
+        s = self.sessions[sid]
+        with s.lock:
+            s.store.switch(restoration_method)
+            s.cache.clear()
+
+    def _preview(self, s, removal, restoration, method, replace_id):
+        version(method)
+        if replace_id is not None and replace_id not in s.store.edits:
+            raise KeyError(replace_id)
+        return (*strengths(removal, restoration), method, replace_id)
+
+    def play(
+        self,
+        sid,
+        start,
+        end,
+        mode="edited",
+        removal=1,
+        restoration=0,
+        *,
+        restoration_method=MEDIAN,
+        replace_id=None,
+    ):
         if mode not in ("original", "edited", "solo", "inverse", "preview"):
             raise ValueError("Unknown playback mode")
         s = self.sessions[sid]
         self.player.start(
-            s, *interval(s.meta, start, end), mode, strengths(removal, restoration)
+            s,
+            *interval(s.meta, start, end),
+            mode,
+            self._preview(s, removal, restoration, restoration_method, replace_id),
         )
 
     def stop(self):
         self.player.stop()
 
-    def preview_edit(self, sid, selection=None, removal=1, restoration=0):
+    def preview_edit(
+        self,
+        sid,
+        selection=None,
+        removal=1,
+        restoration=0,
+        *,
+        restoration_method=MEDIAN,
+        replace_id=None,
+    ):
         s = self.sessions[sid]
         v = self._selection(s, selection)
         return np.concatenate(
             list(
-                s.blocks(v.start, v.end, "preview", strengths(removal, restoration), v)
+                s.blocks(
+                    v.start,
+                    v.end,
+                    "preview",
+                    self._preview(
+                        s, removal, restoration, restoration_method, replace_id
+                    ),
+                    v,
+                )
             )
         )
 
-    def commit_edit(self, sid, selection=None, removal=1, restoration=0):
+    def commit_edit(
+        self,
+        sid,
+        selection=None,
+        removal=1,
+        restoration=0,
+        *,
+        restoration_method=MEDIAN,
+    ):
         s = self.sessions[sid]
         with s.lock:
             e = s.store.save(
-                self._selection(s, selection), *strengths(removal, restoration)
+                self._selection(s, selection),
+                *strengths(removal, restoration),
+                method=restoration_method,
             )
             s.invalidate(e)
             return e
@@ -124,7 +177,15 @@ class Editor:
         )
 
     def update_edit(
-        self, sid, i, selection=None, removal=None, restoration=None, enabled=None
+        self,
+        sid,
+        i,
+        selection=None,
+        removal=None,
+        restoration=None,
+        enabled=None,
+        *,
+        restoration_method=None,
     ):
         s = self.sessions[sid]
         with s.lock:
@@ -142,6 +203,9 @@ class Editor:
                 *params,
                 enabled,
                 i,
+                method=old.restoration_method
+                if restoration_method is None
+                else restoration_method,
             )
             s.invalidate(old, e)
             return e

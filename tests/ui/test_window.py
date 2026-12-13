@@ -18,6 +18,13 @@ def test_selection(qtbot, tmp_path, source):
     w.change("commit")
     qtbot.waitUntil(lambda: w.pending is None)
     assert w.edits.count() == 2
+    assert w.method.currentData() == "inpainting" and w.strength[1].value() == 0.5
+    w.method.setCurrentIndex(1)
+    w.bulk()
+    qtbot.waitUntil(lambda: w.pending is None)
+    w.edits.setCurrentIndex(1)
+    w.load_edit()
+    assert w.method.currentData() == "temporal median"
 
 
 def test_mouse(qtbot, tmp_path, source):

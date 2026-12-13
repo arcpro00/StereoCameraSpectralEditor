@@ -7,6 +7,7 @@ from PySide6 import QtWidgets as W
 
 from ..core.dsp import overview
 from ..core.editor import Editor
+from ..core.store import MEDIAN, PAINT
 
 
 class RegionView(pg.ViewBox):
@@ -90,9 +91,17 @@ class Window(W.QMainWindow):
         button(transport, "Reset selection", self.reset)
         self.info = W.QLabel()
         transport.addWidget(self.info, 1)
+        methods = row()
+        methods.addWidget(W.QLabel("Restoration method"))
+        self.method = W.QComboBox()
+        self.method.addItem("Spectral Inpainting", PAINT)
+        self.method.addItem("Temporal Median", MEDIAN)
+        methods.addWidget(self.method)
+        methods.addStretch()
+        button(methods, "Apply method to all restorations", self.bulk)
         controls = row()
         self.strength = []
-        for name, value in [("Remove", 1), ("Restore", 0)]:
+        for name, value in [("Remove", 1), ("Restore", 0.5)]:
             controls.addWidget(W.QLabel(name))
             spin = W.QDoubleSpinBox()
             spin.setRange(0, 1)
@@ -189,12 +198,22 @@ class Window(W.QMainWindow):
         if self.sid:
             self.refresh()
 
+    def bulk(self):
+        if self.sid:
+            sid, method = self.sid, self.method.currentData()
+            self.job(
+                lambda: self.editor.set_restoration_method(sid, method),
+                lambda _: self.refresh(),
+            )
+
     def refresh(self):
         self.edits.clear()
-        self.edits.addItem("Choose edit…")
+        self.edits.addItem("New edit")
+        self.load_edit()
         for e in self.editor.get_edits(self.sid):
             self.edits.addItem(
-                f"#{e.id}   {e.selection.start / self.session.meta.rate:.3f} s", e
+                f"#{e.id}   {e.selection.start / self.session.meta.rate:.3f} s · {e.restoration_method}",
+                e,
             )
         self.draw()
 
@@ -243,17 +262,30 @@ class Window(W.QMainWindow):
             self.mode.currentText(),
             *(s.value() for s in self.strength),
         )
-        self.job(lambda: self.editor.play(*args))
+        e = self.edits.currentData()
+        method = self.method.currentData()
+        self.job(
+            lambda: self.editor.play(
+                *args, restoration_method=method, replace_id=e.id if e else None
+            )
+        )
 
     def load_edit(self):
         e = self.edits.currentData()
         if e:
+            self.method.setCurrentIndex(self.method.findData(e.restoration_method))
             self.session.selection = e.selection
             self.strength[0].setValue(e.removal)
             self.strength[1].setValue(e.restoration)
             self.draw()
 
+        else:
+            self.method.setCurrentIndex(0)
+            self.strength[0].setValue(1)
+            self.strength[1].setValue(0.5)
+
     def change(self, action):
+        method = self.method.currentData()
         if not self.sid:
             return
         e = self.edits.currentData()
@@ -262,11 +294,11 @@ class Window(W.QMainWindow):
 
         def apply():
             if action == "commit":
-                self.editor.commit_edit(sid, *args)
+                self.editor.commit_edit(sid, *args, restoration_method=method)
             elif not e:
                 raise ValueError("Choose an edit first")
             elif action == "update":
-                self.editor.update_edit(sid, e.id, *args)
+                self.editor.update_edit(sid, e.id, *args, restoration_method=method)
             else:
                 self.editor.delete_edit(sid, e.id)
 
