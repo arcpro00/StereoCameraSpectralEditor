@@ -1,0 +1,140 @@
+# Stereo Camera Spectral Editor
+
+Interactive stereo audio editor for low-quality camera recordings of live concerts. The user must be able to select and isolate unwanted audio using time, frequency, and stereo position, remove it, and restore affected instrumental audio with minimal audible artifacts.
+
+The user must be able to preview, store, modify, and render edits without modifying the original audio file.
+
+A selection is temporary until committed as an edit. Each edit stores a time segment, frequency range, stereo range, and removal/restoration parameters.
+
+## Functional Requirements:
+- Import and play stereo audio from a start time to an end time.
+- Playback accounts for all previously committed removal and restoration operations.
+- Preview the current selection's removal and restoration alongside committed edits.
+- Solo the current selection or listen to its inverse.
+- Provide two synchronized views: stereo-time and frequency-time (spectrogram).
+- Both views contribute to the same selection, sharing a common time range.
+- Support rectangular selection of time, frequency, and stereo ranges.
+- Default to the full frequency and stereo ranges until narrowed by the user.
+- Update selection filters during playback without restarting playback.
+- Remove unwanted audio components within a selection.
+- Restore instrumental audio affected by the removal operation.
+- Store, retrieve, modify, and delete committed edits.
+- Apply overlapping edits in a deterministic order.
+- Render all committed edits into a new audio output file.
+
+## Non-Functional Requirements:
+- Efficient storage of selections, regardless of selection duration or frequency range.
+- Store selection boundaries rather than full-resolution masks.
+- Avoid reprocessing the entire recording when modifying a localized selection.
+- Prevent modification or overwriting of the original audio file.
+- Preserve the original sample rate and stereo channels by default.
+- Minimize audible artifacts at selection boundaries.
+- Ensure preview playback and final rendering use consistent processing logic.
+- Keep removal and restoration algorithms modular and independently replaceable.
+- Persist committed edits across application restarts.
+
+## Non-goals (nice-to-haves):
+- Looped playback.
+- Pause and resume functionality.
+- Master gain adjustment in the player.
+- Freehand and lasso selection.
+- Intelligent harmonic selection.
+- Automatic audience noise detection.
+- Machine learning-based source separation.
+- Multi-camera audio processing.
+
+## Capacity:
+- Maximum of 5 open audio file sessions at a time on a single computer.
+- Each session maintains independent edits, selections, and processed audio caches.
+- Only one session requires active playback at a time.
+- Playback filter updates may occur as frequently as every 10 ms.
+- Target 200 ms for basic removal and restoration previews on small selections.
+- More expensive restoration operations may run asynchronously.
+- Final rendering does not need to occur in real time.
+
+## API:
+These represent logical application interfaces, not necessarily HTTP endpoints.
+
+- Open Session
+    - Input: audio file path
+    - Output: session ID and audio metadata
+
+- Play
+    - Input: session ID, start time, end time, playback mode
+    - Playback modes:
+        - Original audio
+        - Audio with committed edits
+        - Solo current selection
+        - Inverse current selection
+        - Preview current removal and restoration
+
+- Stop
+    - Stops active playback.
+
+- Select Region
+    - Input: start time, end time, frequency range, stereo range
+    - Updates the temporary selection without committing an edit.
+
+- Update Filter
+    - Updates the frequency and stereo ranges used during playback.
+    - Does not restart playback.
+
+- Preview Edit
+    - Input: selection, removal parameters, restoration parameters
+    - Processes the selected region without committing an edit.
+
+- Add Edit
+    - Commits the current removal and restoration operation.
+
+- Get Edits
+    - Retrieves committed edits for a session.
+
+- Update Edit
+    - Modifies an existing committed edit.
+
+- Delete Edit
+    - Removes a committed edit.
+
+- Render
+    - Input: session ID, output file path
+    - Applies all committed edits and generates a new audio file.
+
+- Loop (Optional)
+    - Input: enabled or disabled
+    - Repeats playback between the specified start and end times.
+    - Managed by the audio engine rather than repeated play requests.
+
+## Database:
+
+### Audio Sessions:
+- Session ID
+- Original audio file path
+- Sample rate
+- Number of channels
+- Audio duration
+- Created timestamp
+
+### Audio Edits:
+- Edit ID
+- Session ID
+- Start time (seconds)
+- End time (seconds)
+- Minimum frequency (Hz)
+- Maximum frequency (Hz)
+- Minimum stereo position (-1 to 1)
+- Maximum stereo position (-1 to 1)
+- Removal algorithm
+- Restoration algorithm
+- Algorithm parameters
+- Edit application order
+- Enabled status
+- Created timestamp
+- Updated timestamp
+
+## File Storage:
+- Original audio files remain unchanged.
+- Processed audio segments may be cached separately for each session.
+- Rendered audio is stored in a new output file.
+- Database stores edit instructions rather than raw audio.
+- Temporary selections and playback state are stored in memory.
+- Cached audio must be invalidated when dependent edits change.
