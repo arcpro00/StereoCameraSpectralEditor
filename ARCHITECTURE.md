@@ -1,0 +1,114 @@
+## Technology Stack:
+
+### Desktop Interface:
+- PySide6 for the desktop application and UI.
+- PyQtGraph for interactive spectrograms, stereo-time
+  visualizations, selection, zooming, and playback cursors.
+- Qt signals and slots for event-driven interactions.
+
+### Audio Processing:
+- NumPy for audio representation and numerical operations.
+- SciPy for STFT, inverse STFT, masking, and filtering.
+- librosa for additional spectral and harmonic analysis.
+- SoundDevice for buffered real-time audio playback.
+- SoundFile for audio reading and writing.
+- FFmpeg for extracting audio from camera recordings.
+
+### Persistence:
+- SQLite for session and edit persistence.
+- Python sqlite3 for database access.
+- Local filesystem for original audio, caches, and renders.
+
+### Development and Testing:
+- uv for dependency management.
+- pytest for unit and integration testing.
+- pytest-qt for desktop UI and interaction testing.
+- Ruff for linting and formatting.
+- Matplotlib for experimental analysis only.
+
+### Architectural Constraints:
+- Run entirely on the local computer.
+- No web server or HTTP API required.
+- Use Python interfaces between application components.
+- Keep audio processing off the main UI thread.
+- Use buffered audio playback.
+- Separate UI logic from signal processing logic.
+
+## Database and Storage Decisions:
+
+### Session and Edit Storage:
+- Use SQLite relational tables with a one-to-many
+  relationship between audio sessions and audio edits.
+- Use primary keys for session and edit identification.
+- Use foreign keys to associate edits with sessions.
+- Store algorithm parameters as JSON.
+- Store algorithm versions for reproducibility.
+- Treat SQLite as the source of truth for committed edits.
+
+### Time Interval Representation:
+- Store edit boundaries as integer audio sample frame indices.
+- Use half-open intervals [start_sample, end_sample).
+- Convert to seconds for display in the UI.
+- Index database edits by session ID and start sample.
+
+### Runtime Edit Index:
+- Use a direct-indexed bucket array per audio session.
+- Divide the audio timeline into fixed-size chunks.
+- Each bucket contains a set of IDs of edits overlapping
+  that chunk.
+- Store edit objects separately in a dictionary indexed
+  by edit ID.
+- Calculate bucket indices directly from sample indices:
+    - First bucket = start_sample // chunk_size
+    - Last bucket = (end_sample - 1) // chunk_size
+- Retrieve candidate edits from all buckets overlapping
+  the requested playback interval.
+- Deduplicate edit IDs when querying multiple buckets.
+- Check exact interval boundaries to exclude false matches.
+- Apply enabled overlapping edits according to integer
+  edit_order.
+- Update affected buckets when edits are added, modified,
+  or deleted.
+- Reconstruct the bucket array from SQLite when opening
+  an audio session.
+- Encapsulate interval queries behind an EditStore interface.
+- Do not perform database queries during real-time playback.
+
+### Cache Structure:
+- Cache processed audio in fixed-size chunks.
+- Use the same chunk boundaries as the runtime edit index.
+- Use a dictionary indexed by session ID and chunk index.
+- Store cache version information.
+- Invalidate chunks affected by added, modified, or deleted
+  edits.
+- When modifying an edit, invalidate chunks overlapping
+  both its previous and updated intervals.
+- Account for processing context and overlapping edit
+  dependencies during cache invalidation.
+- Use LRU eviction to bound in-memory cache usage.
+- Treat cached audio as replaceable derived data.
+- Allow independent retrieval and processing of any chunk
+  without processing preceding chunks.
+
+### Temporary State:
+- Store current selections as dataclasses.
+- Store playback state in memory.
+- Use a dictionary mapping session IDs to active sessions.
+- Do not persist temporary selections as committed edits.
+
+### Performance Considerations:
+- Single bucket access: O(1).
+- Edit lookup by ID: O(1) average.
+- Interval query: O(b + c) average before application-order
+  sorting, where b is the number of buckets visited and
+  c is the number of candidate edit references examined.
+- Edit insertion and deletion: O(b) average, where b is
+  the number of buckets occupied by the edit.
+- Memory complexity: O(n + B + R), where n is the number
+  of edits, B is the total number of buckets, and R is
+  the total number of stored edit references.
+- Playback startup performance should be approximately
+  independent of the position within the recording,
+  given comparable edit density and cache availability.
+- Keep chunk size configurable and determine an appropriate
+  default through benchmarking.

@@ -47,6 +47,10 @@ A selection is temporary until committed as an edit. Each edit stores a time seg
 - Maximum of 5 open audio file sessions at a time on a single computer.
 - Each session maintains independent edits, selections, and processed audio caches.
 - Only one session requires active playback at a time.
+- Expect a maximum of 50 edit references per time bucket under normal usage.
+- Edits may span multiple buckets.
+- Exceeding 50 edit references per bucket may increase latency but must not cause failure.
+- Playback startup latency should be approximately independent of the position within the recording, given comparable edit density and cache availability.
 - Playback filter updates may occur as frequently as every 10 ms.
 - Target 200 ms for basic removal and restoration previews on small selections.
 - More expensive restoration operations may run asynchronously.
