@@ -1,13 +1,21 @@
 [project]
 name = "stereocameraspectraleditor"
 version = "0.1.0"
-description = "Add your description here"
+description = "Non-destructive stereo spectral audio editor"
 readme = "README.md"
 authors = [
     { name = "arcpro00", email = "aedantpt@gmail.com" }
 ]
 requires-python = ">=3.13"
-dependencies = []
+dependencies = [
+    "librosa>=1.0.1",
+    "numpy>=2.5.5",
+    "pyqtgraph>=0.14.0",
+    "pyside6>=6.12.1",
+    "scipy>=1.18.1",
+    "sounddevice>=0.5.6",
+    "soundfile>=0.14.0",
+]
 
 [project.scripts]
 stereocameraspectraleditor = "stereocameraspectraleditor:main"
@@ -19,5 +27,6 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
+    "pytest-qt>=4.5.0",
     "ruff>=0.17.7",
 ]

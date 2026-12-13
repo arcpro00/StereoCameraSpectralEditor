@@ -1,0 +1,157 @@
+from pathlib import Path
+
+import numpy as np
+
+from . import render as exporter
+from .audio import Session
+from .player import Player
+from .store import Selection, database
+
+
+def bounds(pair, low, high):
+    a, b = map(float, pair)
+    if not low <= a < b <= high:
+        raise ValueError(f"Expected increasing range within {low} to {high}")
+    return a, b
+
+
+def strengths(removal, restoration):
+    if not (0 <= removal <= 1 and 0 <= restoration <= 1):
+        raise ValueError("Strengths must be within 0–1")
+    return float(removal), float(restoration)
+
+
+def interval(m, start, end):
+    a, b = bounds((start, end), 0, m.duration)
+    return bounds_frames(m, round(a * m.rate), round(b * m.rate))
+
+
+def bounds_frames(m, a, b):
+    if type(a) != int or type(b) != int or not 0 <= a < b <= m.frames:
+        raise ValueError("Invalid sample interval")
+    return a, b
+
+
+class Editor:
+    def __init__(self, path, chunk_size=8192, player=None):
+        if type(chunk_size) != int or chunk_size <= 0 or chunk_size % 256:
+            raise ValueError("Chunk size must be a positive multiple of 256")
+        self.db = database(path)
+        self.sessions = {}
+        self.paths = {}
+        self.size = chunk_size
+        self.player = player or Player()
+
+    def open_session(self, path):
+        path = Path(path).resolve(strict=True)
+        if path in self.paths:
+            s = self.sessions[self.paths[path]]
+        else:
+            if len(self.sessions) >= 5:
+                raise ValueError("Close a session first")
+            s = Session(path, self.db, self.size)
+            self.sessions[s.id] = s
+            self.paths[path] = s.id
+        return s.id, s.meta
+
+    def close_session(self, sid):
+        if self.player.active == sid:
+            self.stop()
+        self.sessions.pop(sid).close()
+        self.paths = {p: i for p, i in self.paths.items() if i != sid}
+
+    def close(self):
+        self.stop()
+        for sid in list(self.sessions):
+            self.close_session(sid)
+        self.db.close()
+
+    def _selection(self, s, selection):
+        v = selection if selection is not None else s.selection
+        return Selection(
+            *bounds_frames(s.meta, v.start, v.end),
+            bounds(v.frequency, 0, s.meta.rate / 2),
+            bounds(v.stereo, -1, 1),
+        )
+
+    def set_selection(self, sid, start, end, frequency=None, stereo=(-1, 1)):
+        s = self.sessions[sid]
+        if frequency is None:
+            frequency = (0, s.meta.rate / 2)
+        s.selection = self._selection(
+            s, Selection(*interval(s.meta, start, end), frequency, stereo)
+        )
+        return s.selection
+
+    def update_filter(self, sid, frequency, stereo):
+        s = self.sessions[sid]
+        v = s.selection
+        s.selection = self._selection(s, Selection(v.start, v.end, frequency, stereo))
+        return s.selection
+
+    def play(self, sid, start, end, mode="edited", removal=1, restoration=0):
+        if mode not in ("original", "edited", "solo", "inverse", "preview"):
+            raise ValueError("Unknown playback mode")
+        s = self.sessions[sid]
+        self.player.start(
+            s, *interval(s.meta, start, end), mode, strengths(removal, restoration)
+        )
+
+    def stop(self):
+        self.player.stop()
+
+    def preview_edit(self, sid, selection=None, removal=1, restoration=0):
+        s = self.sessions[sid]
+        v = self._selection(s, selection)
+        return np.concatenate(
+            list(
+                s.blocks(v.start, v.end, "preview", strengths(removal, restoration), v)
+            )
+        )
+
+    def commit_edit(self, sid, selection=None, removal=1, restoration=0):
+        s = self.sessions[sid]
+        with s.lock:
+            e = s.store.save(
+                self._selection(s, selection), *strengths(removal, restoration)
+            )
+            s.invalidate(e)
+            return e
+
+    def get_edits(self, sid):
+        return sorted(
+            self.sessions[sid].store.edits.values(), key=lambda e: e.edit_order
+        )
+
+    def update_edit(
+        self, sid, i, selection=None, removal=None, restoration=None, enabled=None
+    ):
+        s = self.sessions[sid]
+        with s.lock:
+            old = s.store.edits[i]
+            if enabled is None:
+                enabled = old.enabled
+            if type(enabled) != bool:
+                raise ValueError("Expected boolean enabled")
+            params = strengths(
+                old.removal if removal is None else removal,
+                old.restoration if restoration is None else restoration,
+            )
+            e = s.store.save(
+                self._selection(s, old.selection if selection is None else selection),
+                *params,
+                enabled,
+                i,
+            )
+            s.invalidate(old, e)
+            return e
+
+    def delete_edit(self, sid, i):
+        s = self.sessions[sid]
+        with s.lock:
+            old = s.store.edits[i]
+            s.store.delete(i)
+            s.invalidate(old)
+
+    def render(self, sid, path):
+        exporter.render(self.sessions[sid], path)
