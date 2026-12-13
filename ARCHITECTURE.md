@@ -132,3 +132,27 @@ Memoize boundary estimates by edit within each chunk computation. Propagate
 invalidation across the full output of later inpainting edits when their
 context changes. Bulk changes clear the session cache. Temporary replacements
 bypass committed chunk caches and retain the original application order.
+
+## Buffered playback
+
+A producer reads and processes audio while a separate worker feeds blocking
+PortAudio writes in 256-frame blocks. The bounded queue holds about ten seconds
+for edited/original playback and half a second for interactive modes (minimum
+two chunks). Start after roughly 500 ms of prepared audio, 100 ms for interactive
+modes, or the remaining interval if shorter. Slow initial processing raises
+the watermark to capacity. Edited/original request 50 ms of device buffering.
+Selection changes in interactive modes and committed edit revisions discard
+obsolete queued data. Stop and resume track submitted frames. The UI estimates
+audible position using reported device latency.
+
+For edited playback, scan requested buckets before playback. At 48 kHz prepare
+buckets with nine or more references plus immediate neighbors into a temporary
+file before playback. Lower the threshold at higher rates. Close the file
+on cancellation, failure or completion. Dense short edits share a forward
+pass bounded to 16 chunks and 131072 frames. Crop transforms on the hop grid
+with context. Cache up to 256 committed inpainting boundary estimates per
+session, clearing them on edits. Preview keeps isolated estimates.
+
+After 350 ms without another edit, a cancellable worker warms up to 64
+affected chunks, prioritizing stopped and selected positions. Playback
+preempts warmup. All derived data is disposable.

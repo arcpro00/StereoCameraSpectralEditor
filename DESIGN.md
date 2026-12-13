@@ -7,6 +7,7 @@ The user must be able to preview, store, modify, and render edits without modify
 A selection is temporary until committed as an edit. Each edit stores a time segment, frequency range, stereo range, and removal/restoration parameters.
 
 ## Functional Requirements:
+- Resume manually stopped playback from the next unwritten frame.
 - Import and play stereo audio from a start time to an end time.
 - Playback accounts for all previously committed removal and restoration operations.
 - Preview the current selection's removal and restoration alongside committed edits.
@@ -35,7 +36,6 @@ A selection is temporary until committed as an edit. Each edit stores a time seg
 
 ## Non-goals (nice-to-haves):
 - Looped playback.
-- Pause and resume functionality.
 - Master gain adjustment in the player.
 - Freehand and lasso selection.
 - Intelligent harmonic selection.
@@ -73,7 +73,12 @@ These represent logical application interfaces, not necessarily HTTP endpoints.
         - Preview current removal and restoration
 
 - Stop
-    - Stops active playback.
+    - Stops active playback and remembers the position in memory.
+
+- Resume
+    - Input: session ID
+    - Continue the last stopped request with its mode, preview settings and end
+      time. Starting another playback or closing that session clears the position.
 
 - Select Region
     - Input: start time, end time, frequency range, stereo range
@@ -160,3 +165,11 @@ These represent logical application interfaces, not necessarily HTTP endpoints.
   operations optionally take an edit ID to replace. Expose a session-wide
   method setter. Verify recovery against known clean harmonic mixtures,
   preview/render equivalence and legacy database rollback.
+
+## Playback responsiveness
+
+Prioritize continuous edited playback over instant startup. Target less than
+half a second of ordinary startup processing. Allow a longer visible
+preparation period for dense edits. Stop must cancel preparation. Resume
+continues from the next unwritten frame. Never skip edits or reduce processing
+quality to keep up. On starvation, refill and continue in order.

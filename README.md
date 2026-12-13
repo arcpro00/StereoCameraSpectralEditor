@@ -12,7 +12,9 @@ range. The other plot keeps its vertical range and follows the new times.
 Scroll to zoom. Reset selection restores the full recording and both ranges.
 Choose a playback mode and use Play range or Play all. Dragging during
 solo, inverse or preview updates the filter within the original playback
-interval. Stop ends playback.
+interval. Stop saves your place. Click Resume to continue with the same mode,
+preview settings and end time, using the current selection. Play range or
+Play all starts fresh and replaces the saved position.
 
 New desktop edits start with Spectral Inpainting, Remove 1 and Restore 0.5.
 Remove controls attenuation and Restore mixes reconstructed audio into the
@@ -50,7 +52,9 @@ Selection changes can also be made from the UI during playback.
   starts asynchronous playback in seconds, replacing any active stream.
   Modes are `original`, `edited`, `solo`, `inverse` and `preview`.
   Solo and inverse split the edited signal. Preview uses the extra
-  strengths. `stop()` waits for playback to stop. Inspect `player.error`
+  strengths. `stop()` waits for playback to stop. Use `can_resume(sid)`
+  to check availability. `resume(sid)` restarts at the next unwritten frame
+  or raises ValueError if unavailable. Inspect `player.error`
   for asynchronous errors and `player.position` for frames written.
 - `preview_edit(sid, selection=None, removal=1, restoration=0)` returns
   the selected interval as a float32 array shaped (frames, 2), without
@@ -105,3 +109,17 @@ for other calls. Preview playback and preview_edit accept `replace_id` for
 temporary replacement. `set_restoration_method(sid, restoration_method)`
 persists the session-wide conversion. Edit records expose restoration_method
 and version.
+
+## Buffered playback
+
+Play and Resume may show **Preparing audio…** while the editor works ahead.
+Heavily edited regions anywhere in the requested range can extend this wait
+and use temporary disk space. Play range limits the work to a shorter interval
+and its dependencies. Stop also cancels preparation. If audio runs out the
+player pauses to refill without skipping frames.
+
+Run `uv run python benchmarks/playback.py` for a paced synthetic output test
+with separate and overlapping edits. The player exposes startup seconds,
+peak_frames (queue depth rounded to chunks), refills and device underruns.
+The simulation measures processing, Python allocations and scheduling against
+the requested output latency. It cannot measure physical device performance.

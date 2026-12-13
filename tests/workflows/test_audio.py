@@ -123,3 +123,40 @@ def test_camera(tmp_path, source, editor):
     assert m.channels == 2 and m.rate == 8000 and m.frames == 16000
     app.close_session(i)
     assert path.read_bytes() == raw
+
+
+@pytest.mark.parametrize("mode", ["original", "edited", "solo", "inverse", "preview"])
+def test_resume(editor, mode, source):
+    from threading import Event
+
+    app, i, listen, out = editor
+    app.set_selection(i, 0.25, 1.75, (400, 600))
+    expected = listen(mode, 0.125, 1.625)
+    assert not app.can_resume(i)
+    started = Event()
+
+    def interrupt():
+        started.set()
+        app.player.cancel.wait(3)
+
+    out.hook = interrupt
+    app.play(i, 0.125, 1.625, mode)
+    assert started.wait(2)
+    app.stop()
+    first = np.concatenate(out.blocks)
+    assert app.can_resume(i)
+    out.hook = None
+    app.resume(i)
+    app.player.thread.join(3)
+    np.testing.assert_array_equal(np.concatenate([first, *out.blocks]), expected)
+    assert not app.can_resume(i)
+    with pytest.raises(ValueError):
+        app.resume(i)
+    started.clear()
+    out.hook = interrupt
+    app.play(i, 0, 1)
+    assert started.wait(2)
+    app.stop()
+    app.close_session(i)
+    app.open_session(source)
+    assert not app.can_resume(i)

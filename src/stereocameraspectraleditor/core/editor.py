@@ -1,9 +1,11 @@
+from concurrent.futures import CancelledError
 from pathlib import Path
+from threading import Timer
 
 import numpy as np
 
 from . import render as exporter
-from .audio import Session
+from .audio import Session, cancel_processing
 from .player import Player
 from .store import MEDIAN, Selection, database, version
 
@@ -41,6 +43,43 @@ class Editor:
         self.paths = {}
         self.size = chunk_size
         self.player = player or Player()
+        self.warmer = None
+
+    def _cancel_warm(self):
+        if self.warmer:
+            self.warmer.cancel()
+            self.warmer.join()
+            self.warmer = None
+
+    def _warm(self, s, *changes):
+        # Coalesce successive edits. Never wait for a worker under s.lock.
+        self._cancel_warm()
+
+        def prepare():
+            cancel_processing.set(timer.finished.is_set)
+            try:
+                warm()
+            except CancelledError:
+                return
+
+        def warm():
+            candidates = [s.selection.start // s.size]
+            if self.can_resume(s.id):
+                candidates.insert(0, self.player.position // s.size)
+            for e in changes:
+                candidates.extend(s.store.span(e.selection.start, e.selection.end)[:64])
+            for k in list(dict.fromkeys(candidates))[:64]:
+                if timer.finished.is_set() or self.player.active is not None:
+                    return
+                with s.lock:
+                    if s.store.buckets[k]:
+                        s.prepare_cluster(k)
+                        s.chunk(k, "edited", s.selection, ())
+
+        timer = Timer(0.35, prepare)
+        timer.daemon = True
+        self.warmer = timer
+        timer.start()
 
     def open_session(self, path):
         path = Path(path).resolve(strict=True)
@@ -55,8 +94,11 @@ class Editor:
         return s.id, s.meta
 
     def close_session(self, sid):
+        self._cancel_warm()
         if self.player.active == sid:
             self.stop()
+        if self.player.stopped and self.player.stopped[0] == sid:
+            self.player.stopped = None
         self.sessions.pop(sid).close()
         self.paths = {p: i for p, i in self.paths.items() if i != sid}
 
@@ -94,6 +136,9 @@ class Editor:
         with s.lock:
             s.store.switch(restoration_method)
             s.cache.clear()
+            s.anchors.clear()
+            s.revision += 1
+        self._warm(s, *s.store.edits.values())
 
     def _preview(self, s, removal, restoration, method, replace_id):
         version(method)
@@ -116,6 +161,7 @@ class Editor:
         if mode not in ("original", "edited", "solo", "inverse", "preview"):
             raise ValueError("Unknown playback mode")
         s = self.sessions[sid]
+        self._cancel_warm()
         self.player.start(
             s,
             *interval(s.meta, start, end),
@@ -125,6 +171,25 @@ class Editor:
 
     def stop(self):
         self.player.stop()
+
+    def can_resume(self, sid):
+        stopped = self.player.stopped
+        if not stopped or stopped[0] != sid or self.player.active is not None:
+            return False
+        replace_id = stopped[4][-1]
+        return (
+            stopped[3] != "preview"
+            or replace_id is None
+            or replace_id in self.sessions[sid].store.edits
+        )
+
+    def resume(self, sid):
+        """Restart stopped playback at the next unwritten frame of this session."""
+        if not self.can_resume(sid):
+            raise ValueError("No stopped playback for this session")
+        _, start, end, mode, params = self.player.stopped
+        self._cancel_warm()
+        self.player.start(self.sessions[sid], start, end, mode, params)
 
     def preview_edit(
         self,
@@ -169,7 +234,8 @@ class Editor:
                 method=restoration_method,
             )
             s.invalidate(e)
-            return e
+        self._warm(s, e)
+        return e
 
     def get_edits(self, sid):
         return sorted(
@@ -208,7 +274,8 @@ class Editor:
                 else restoration_method,
             )
             s.invalidate(old, e)
-            return e
+        self._warm(s, e, old)
+        return e
 
     def delete_edit(self, sid, i):
         s = self.sessions[sid]
@@ -216,6 +283,7 @@ class Editor:
             old = s.store.edits[i]
             s.store.delete(i)
             s.invalidate(old)
+        self._warm(s, old)
 
     def render(self, sid, path):
         exporter.render(self.sessions[sid], path)

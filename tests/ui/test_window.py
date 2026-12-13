@@ -44,3 +44,25 @@ def test_mouse(qtbot, tmp_path, source):
     v = w.session.selection
     assert 0 < v.start < v.end < 16000
     assert 0 < v.frequency[0] < v.frequency[1] < 4000
+
+
+def test_resume_button(qtbot, tmp_path, source, editor):
+    w = Window(tmp_path / "resume.db")
+    qtbot.addWidget(w)
+    w.show()
+    w.open(source)
+    qtbot.waitUntil(lambda: w.sid is not None)
+    assert not w.resume_button.isEnabled()
+    output = editor[-1]
+    player = w.editor.player
+    player.output = lambda **kw: output
+    output.hook = lambda: player.cancel.wait(3)
+    w.play(True)
+    qtbot.waitUntil(lambda: bool(output.blocks) and w.pending is None)
+    w.job(w.editor.stop)
+    qtbot.waitUntil(w.resume_button.isEnabled)
+    output.hook = None
+    w.resume_button.click()
+    qtbot.waitUntil(lambda: w.pending is None and player.position == 16000)
+    assert not w.resume_button.isEnabled()
+    assert sum(map(len, output.blocks)) == 15744

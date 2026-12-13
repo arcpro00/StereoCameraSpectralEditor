@@ -32,6 +32,8 @@ class Window(W.QMainWindow):
         self.images = {}
         self.sid = None
         self.pending = None
+        self.buffering = W.QLabel()
+        self.statusBar().addPermanentWidget(self.buffering)
         body = W.QWidget()
         self.setCentralWidget(body)
         layout = W.QVBoxLayout(body)
@@ -88,6 +90,10 @@ class Window(W.QMainWindow):
         button(transport, "Play range", lambda: self.play(False))
         button(transport, "Play all", lambda: self.play(True))
         button(transport, "Stop", lambda: self.job(self.editor.stop))
+        self.resume_button = button(
+            transport, "Resume", lambda: self.job(lambda: self.editor.resume(self.sid))
+        )
+        self.resume_button.setEnabled(False)
         button(transport, "Reset selection", self.reset)
         self.info = W.QLabel()
         transport.addWidget(self.info, 1)
@@ -139,12 +145,18 @@ class Window(W.QMainWindow):
             except Exception as exc:  # noqa: BLE001 - surface worker failures in the status bar
                 self.statusBar().showMessage(str(exc))
         p = self.editor.player
+        self.buffering.setText("Preparing audio…" if p.preparing else "")
         if p.error:
             self.statusBar().showMessage(str(p.error))
             p.error = None
-        if self.sid and p.active == self.sid:
+        ready = self.editor.can_resume(self.sid)
+        self.resume_button.setEnabled(ready)
+        if self.sid and (p.active == self.sid or ready):
+            seconds = p.position / self.session.meta.rate
+            if p.active and not p.preparing:
+                seconds = max(p.begin / self.session.meta.rate, seconds - p.latency)
             for *_, cursor in self.views:
-                cursor.setValue(p.position / self.session.meta.rate)
+                cursor.setValue(seconds)
 
     @property
     def session(self):

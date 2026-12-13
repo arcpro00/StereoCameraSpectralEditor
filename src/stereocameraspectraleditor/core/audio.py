@@ -1,4 +1,6 @@
 from collections import OrderedDict
+from concurrent.futures import CancelledError
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from subprocess import run
@@ -10,6 +12,8 @@ import soundfile as sf
 
 from .dsp import CONTEXT, HOP, anchor, component
 from .store import PAINT, Edit, EditStore, Selection, version
+
+cancel_processing = ContextVar("cancel_processing", default=None)
 
 
 @dataclass(frozen=True)
@@ -72,12 +76,16 @@ class Session:
         self.selection = Selection(0, m.frames, (0, m.rate / 2), (-1, 1))
         self.cache = OrderedDict()
         self.lock = RLock()
+        self.revision = 0
+        self.anchors = OrderedDict()
 
     def close(self):
         self.file.close()
         self.temp.cleanup()
 
     def invalidate(self, *changes):
+        self.revision += 1
+        self.anchors.clear()
         # Later stages may read context from a changed earlier stage.
         for e in changes:
             a, b = e.selection.start, e.selection.end
@@ -110,7 +118,7 @@ class Session:
 
     def process(self, a, b, extra=None, limit=None, memo=None):
         if memo is None:
-            memo = {}
+            memo = self.anchors if extra is None else {}
         left, right = a, b
         stages = []
         while True:
@@ -126,12 +134,18 @@ class Session:
             )
             if e is None:
                 break
-            stages.append(e)
+            stages.append((e, left, right))
             limit = e.edit_order
-            left -= CONTEXT
-            right += CONTEXT
+            # Only outputs inside the edit require additional input context.
+            left = min(left, max(left, e.selection.start) // HOP * HOP - CONTEXT)
+            right = max(
+                right, (min(right, e.selection.end) + HOP - 1) // HOP * HOP + CONTEXT
+            )
         x = self.read(left, right)
-        for e in reversed(stages):
+        for e, output_start, output_end in reversed(stages):
+            check = cancel_processing.get()
+            if check and check():
+                raise CancelledError
             anchors = None
             if e.restoration_method == PAINT and e.restoration and e.removal:
                 if e.id not in memo:
@@ -140,26 +154,64 @@ class Session:
                     after = (e.selection.end + HOP - 1) // HOP * HOP
                     for start, is_left in ((before, True), (after, False)):
                         if 0 <= start and start + CONTEXT <= self.meta.frames:
-                            samples = self.process(
-                                start, start + CONTEXT, extra, e.edit_order, memo
-                            )
+                            # Inside the requested output we already have the exact
+                            # result of every preceding stage at this boundary.
+                            if a <= start and start + CONTEXT <= b:
+                                samples = x[start - left : start - left + CONTEXT]
+                            else:
+                                samples = self.process(
+                                    start, start + CONTEXT, extra, e.edit_order, memo
+                                )
                             points.append(
                                 anchor(samples, start, self.meta.rate, is_left)
                             )
                     memo[e.id] = points
+                    if memo is self.anchors and len(memo) > 256:
+                        memo.popitem(last=False)
                 anchors = memo[e.id]
-            x -= component(
-                x,
-                left,
+            # Bound the transform to affected frames plus hop-aligned context.
+            lo = max(0, (e.selection.start - left) // HOP * HOP - CONTEXT)
+            hi = min(len(x), (e.selection.end - left + HOP - 1) // HOP * HOP + CONTEXT)
+            x[lo:hi] -= component(
+                x[lo:hi],
+                left + lo,
                 self.meta.rate,
                 e.selection,
                 e.removal,
                 e.restoration,
                 anchors=anchors,
             )
-            x = x[CONTEXT:-CONTEXT]
-            left += CONTEXT
+            x = x[output_start - left : output_end - left]
+            left = output_start
         return x.copy() if stages else x
+
+    def prepare_cluster(self, k):
+        # Group short, dense repairs so their anchors can share one forward pass.
+        with self.lock:
+            if (self.id, k, 1) in self.cache:
+                return
+            edits = self.store.query(
+                k * self.size, min((k + 1) * self.size, self.meta.frames)
+            )
+            if len(edits) < 4:
+                return
+            lo = (
+                max(0, min(e.selection.start for e in edits) - CONTEXT - HOP)
+                // self.size
+            )
+            hi = min(
+                self.meta.frames, max(e.selection.end for e in edits) + CONTEXT + HOP
+            )
+            hi = min(self.meta.frames, ((hi + self.size - 1) // self.size) * self.size)
+            a = lo * self.size
+            if hi - a > min(16 * self.size, 131072):
+                return
+            result = self.process(a, hi)
+            for j in self.store.span(a, hi):
+                offset = j * self.size - a
+                self.cache[self.id, j, 1] = result[offset : offset + self.size].copy()
+                if len(self.cache) > 64:
+                    self.cache.popitem(last=False)
 
     def chunk(self, k, mode, selection, params):
         a = k * self.size
