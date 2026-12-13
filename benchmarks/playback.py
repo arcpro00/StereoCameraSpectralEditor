@@ -1,5 +1,6 @@
 """Cold playback with a paced output substituting for PortAudio."""
 
+import sys
 import tracemalloc
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -47,6 +48,7 @@ def run(path, n, overlap):
             i,
             app.set_selection(i, a, b, (300, 4000)),
             restoration=0.5,
+            feather=0.5 if "--feather" in sys.argv else 0,
             restoration_method="inpainting",
         )
     app._cancel_warm()

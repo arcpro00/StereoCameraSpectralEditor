@@ -60,6 +60,7 @@ class Edit:
     enabled: bool = True
     restoration_method: str = MEDIAN
     version: int = 1
+    feather: float = 0.0
 
 
 def database(path):
@@ -140,7 +141,9 @@ class EditStore:
             key=lambda e: (e.edit_order, e.id),
         )
 
-    def save(self, s, removal, restoration, enabled=True, i=None, method=MEDIAN):
+    def save(
+        self, s, removal, restoration, enabled=True, i=None, method=MEDIAN, feather=0.0
+    ):
         old = self.edits[i] if i is not None else None
         order = (
             old.edit_order
@@ -153,7 +156,9 @@ class EditStore:
             s.end,
             *s.frequency,
             *s.stereo,
-            json.dumps({"removal": removal, "restoration": restoration}),
+            json.dumps(
+                {"removal": removal, "restoration": restoration, "feather": feather}
+            ),
             order,
             enabled,
             method,
@@ -172,7 +177,9 @@ class EditStore:
                 ).lastrowid
         if old:
             self.index(old, True)
-        e = Edit(i, s, removal, restoration, order, enabled, method, version(method))
+        e = Edit(
+            i, s, removal, restoration, order, enabled, method, version(method), feather
+        )
         self.index(e)
         return e
 

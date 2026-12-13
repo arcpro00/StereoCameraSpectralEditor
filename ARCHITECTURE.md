@@ -156,3 +156,31 @@ session, clearing them on edits. Preview keeps isolated estimates.
 After 350 ms without another edit, a cancellable worker warms up to 64
 affected chunks, prioritizing stopped and selected positions. Playback
 preempts warmup. All derived data is disposable.
+
+## Per-edit feathering
+
+Store a normalized feather number in the edit's JSON parameters. A missing
+key means zero. No database migration or change to restoration versions is
+required. Carry the value through temporary preview edits and resume state.
+Use existing edit invalidation for changes. Never store a full mask.
+
+For positive feather f, multiply the binary STFT mask by inward frequency
+and pan weights before inverse STFT. Apply the time weight to the resulting
+delta in absolute sample coordinates. For normalized inward distance u
+clamped to [0, 1], use (exp(-4.5 (1-u)^2) - exp(-4.5)) / (1-exp(-4.5)).
+Widths are max(3, 40f) ms, 4f STFT bins and 0.1f pan units per edge,
+limited to half the range with discrete rounding to preserve a central
+sample and bin. Bands containing at most two bins keep both at full
+frequency weight. Skip fades at DC, Nyquist and the hard left/right limits.
+Zero bypasses Gaussian calculations and uses the original processing path.
+
+## macOS packaging
+
+The optional uv packaging group supplies PyInstaller for a windowed arm64
+bundle. Development resolves FFmpeg through PATH. Frozen builds resolve
+a checksum-pinned source build of the audio extraction helper relative to
+the PyInstaller runtime directory. FFmpeg is a separate process with file
+input and network protocols disabled. The archive contains its sources,
+build flags and third-party notices. Ad-hoc signing, signature verification,
+Mach-O dependency inspection and an isolated offscreen smoke test run locally.
+No changes to the database schema or application storage paths are required.

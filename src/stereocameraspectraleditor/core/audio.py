@@ -1,3 +1,4 @@
+import sys
 from collections import OrderedDict
 from concurrent.futures import CancelledError
 from contextvars import ContextVar
@@ -27,6 +28,13 @@ class Metadata:
         return self.frames / self.rate
 
 
+def ffmpeg_path():
+    """Use the signed helper in frozen builds and PATH during development."""
+    if getattr(sys, "frozen", False):
+        return str(Path(sys._MEIPASS) / "ffmpeg")
+    return "ffmpeg"
+
+
 def source(path, temp):
     try:
         return sf.SoundFile(path)
@@ -34,7 +42,7 @@ def source(path, temp):
         wav = Path(temp) / "audio.wav"
         run(
             [
-                "ffmpeg",
+                ffmpeg_path(),
                 "-v",
                 "error",
                 "-nostdin",
@@ -180,6 +188,7 @@ class Session:
                 e.removal,
                 e.restoration,
                 anchors=anchors,
+                feather=e.feather,
             )
             x = x[output_start - left : output_end - left]
             left = output_start
@@ -219,7 +228,7 @@ class Session:
         if mode == "original":
             return self.read(a, b)
         if mode == "preview":
-            removal, restore, method, replace_id = params
+            removal, restore, method, feather, replace_id = params
             order = (
                 self.store.edits[replace_id].edit_order
                 if replace_id is not None
@@ -237,6 +246,7 @@ class Session:
                     True,
                     method,
                     version(method),
+                    feather,
                 ),
             )
         if mode in ("solo", "inverse"):

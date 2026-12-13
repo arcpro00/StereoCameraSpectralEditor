@@ -173,3 +173,24 @@ half a second of ordinary startup processing. Allow a longer visible
 preparation period for dense edits. Stop must cancel preparation. Resume
 continues from the next unwritten frame. Never skip edits or reduce processing
 quality to keep up. On starvation, refill and continue in order.
+
+## Adjustable feathering
+
+- Each edit has an independent Feather percentage from 0 to 100. New and
+  existing boxes default to zero. Only an explicit Commit or Update saves it.
+- Zero retains the existing 3 ms linear time fade and hard spectral mask.
+  Positive settings soften removal and restoration inside all three selected
+  ranges using Gaussian transitions. At 50% target 20 ms, two frequency bins
+  and 0.05 stereo units. At 100% double these widths.
+- Limit widths for short and narrow selections to preserve central strength.
+  Skip outer frequency and pan limits. Keep both selection outlines fixed
+  and indicate the softened edges with shading in each plot.
+- Preview, edited playback and export must use the same per-edit weights.
+  Solo and inverse retain their existing selection behavior.
+
+## Private macOS distribution
+
+Provide an offline, double-clickable Apple Silicon application and a ZIP for
+private testers. Include common camera audio extraction without requiring
+a Python, Homebrew or FFmpeg installation. Preserve the per-user session
+location. Distribute no recordings, user databases or processed caches.

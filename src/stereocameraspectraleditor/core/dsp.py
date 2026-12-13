@@ -25,7 +25,41 @@ def remove(z, m, strength, repair):
     return z * strength
 
 
-def component(x, offset, rate, s, strength=1, repair=0, fade_edges=True, anchors=None):
+def gaussian_ramp(distance, width):
+    """Truncated three-sigma Gaussian rising from zero to one inside an edge."""
+    fraction = np.clip(distance / width, 0, 1)
+    base = np.exp(-4.5)
+    return np.clip((np.exp(-4.5 * (1 - fraction) ** 2) - base) / (1 - base), 0, 1)
+
+
+def axis_weight(values, bounds, limits, width):
+    low, high = bounds
+    width = min(width, (high - low) / 2)
+    weight = np.ones_like(values)
+    if low > limits[0]:
+        weight *= gaussian_ramp(values - low, width)
+    if high < limits[1]:
+        weight *= gaussian_ramp(high - values, width)
+    return weight
+
+
+def spectral_weight(f, p, s, rate, feather, mask):
+    bins = np.flatnonzero((f >= s.frequency[0]) & (f <= s.frequency[1]))
+    weight = mask.astype(np.float32)
+    if len(bins) > 2:
+        # Keep at least one full-strength bin, even for narrow bands.
+        low, high = s.frequency
+        center = f[bins[len(bins) // 2]]
+        width = min(4 * feather * rate / WINDOW, center - low, high - center)
+        weight *= axis_weight(f, s.frequency, (0, rate / 2), width)[:, None]
+    if s.stereo != (-1, 1):
+        weight *= axis_weight(p, s.stereo, (-1, 1), 0.1 * feather)
+    return weight
+
+
+def component(
+    x, offset, rate, s, strength=1, repair=0, fade_edges=True, anchors=None, feather=0
+):
     f, _, z = spectrum(x, rate)
     m = np.abs(z)
     p = pan(m)
@@ -34,6 +68,8 @@ def component(x, offset, rate, s, strength=1, repair=0, fade_edges=True, anchors
         & (p >= s.stereo[0])
         & (p <= s.stereo[1])
     )
+    if feather and fade_edges:
+        mask = spectral_weight(f, p, s, rate, feather, mask)
     if anchors:
         times = offset + np.arange(z.shape[-1]) * HOP
         delta = (z - repair * reconstruct(anchors, times)) * strength * mask
@@ -43,6 +79,10 @@ def component(x, offset, rate, s, strength=1, repair=0, fade_edges=True, anchors
     t = np.arange(len(x)) + offset
     if not fade_edges:
         return y * ((t >= s.start) & (t < s.end))[:, None]
+    if feather:
+        width = min(max(0.003, 0.04 * feather) * rate, (s.end - s.start + 1) // 2)
+        distance = np.minimum(t - s.start + 1, s.end - t)
+        return y * gaussian_ramp(distance, width)[:, None].astype("f")
     fade = np.clip(np.minimum(t - s.start + 1, s.end - t) / max(1, rate * 0.003), 0, 1)
     return y * fade[:, None].astype("f")
 

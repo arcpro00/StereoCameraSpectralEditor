@@ -66,3 +66,24 @@ def test_resume_button(qtbot, tmp_path, source, editor):
     qtbot.waitUntil(lambda: w.pending is None and player.position == 16000)
     assert not w.resume_button.isEnabled()
     assert sum(map(len, output.blocks)) == 15744
+
+
+def test_feather(qtbot, tmp_path, source):
+    w = Window(tmp_path / "feather.db")
+    qtbot.addWidget(w)
+    w.show()
+    w.open(source)
+    qtbot.waitUntil(lambda: w.sid is not None)
+    assert w.feather.value() == 0
+    w.feather.setValue(50)
+    assert all(roi.margins for _, _, roi, _ in w.views)
+    w.change("commit")
+    qtbot.waitUntil(lambda: w.pending is None)
+    assert w.feather.value() == 0
+    w.edits.setCurrentIndex(1)
+    w.load_edit()
+    assert w.feather.value() == 50
+    w.feather.setValue(25)
+    w.change("update")
+    qtbot.waitUntil(lambda: w.pending is None)
+    assert w.editor.get_edits(w.sid)[0].feather == 0.25

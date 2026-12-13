@@ -5,9 +5,32 @@ import pyqtgraph as pg
 from PySide6 import QtCore as C
 from PySide6 import QtWidgets as W
 
-from ..core.dsp import overview
+from ..core.dsp import WINDOW, overview
 from ..core.editor import Editor
 from ..core.store import MEDIAN, PAINT
+
+
+class SelectionBox(W.QGraphicsRectItem):
+    """Approximate the inward fades with nested translucent fills."""
+
+    margins = None
+
+    def paint(self, painter, option, widget=None):
+        if not self.margins:
+            return super().paint(painter, option, widget)
+        dx, bottom, top = self.margins
+        rect = self.rect()
+        painter.save()
+        for i in range(16):
+            t = i / 16
+            painter.fillRect(
+                rect.adjusted(dx * t, bottom * t, -dx * t, -top * t),
+                pg.mkColor(255, 195, 70, 3),
+            )
+        painter.setPen(self.pen())
+        painter.setBrush(C.Qt.BrushStyle.NoBrush)
+        painter.drawRect(rect)
+        painter.restore()
 
 
 class RegionView(pg.ViewBox):
@@ -74,7 +97,7 @@ class Window(W.QMainWindow):
             img = pg.ImageItem(axisOrder="row-major")
             img.setColorMap(pg.colormap.get("viridis"))
             plot.addItem(img)
-            roi = W.QGraphicsRectItem()
+            roi = SelectionBox()
             roi.setPen(pg.mkPen("#ffcf62", width=2))
             roi.setBrush(pg.mkBrush(255, 195, 70, 32))
             roi.setAcceptedMouseButtons(C.Qt.MouseButton.NoButton)
@@ -115,6 +138,15 @@ class Window(W.QMainWindow):
             spin.setValue(value)
             controls.addWidget(spin)
             self.strength.append(spin)
+        controls.addWidget(W.QLabel("Feather"))
+        self.feather = W.QSpinBox()
+        self.feather.setRange(0, 100)
+        self.feather.setSuffix("%")
+        self.feather.setToolTip(
+            "Soften time, frequency and stereo edges inside this edit. 0% keeps the original boundaries."
+        )
+        self.feather.valueChanged.connect(lambda: self.draw() if self.sid else None)
+        controls.addWidget(self.feather)
         button(controls, "Commit", lambda: self.change("commit"))
         self.edits = W.QComboBox()
         controls.addWidget(self.edits, 1)
@@ -233,7 +265,21 @@ class Window(W.QMainWindow):
         v = self.session.selection
         rate = self.session.meta.rate
         a, b = v.start / rate, v.end / rate
-        for (_, _, roi, _), (low, high) in zip(self.views, (v.frequency, v.stereo)):
+        amount = self.feather.value() / 100
+        for (_, _, roi, _), (low, high), limits, width in zip(
+            self.views,
+            (v.frequency, v.stereo),
+            ((0, rate / 2), (-1, 1)),
+            (4 * rate / WINDOW, 0.1),
+        ):
+            dx = min((b - a) / 2, max(0.003, 0.04 * amount))
+            dy = min((high - low) / 2, width * amount)
+            roi.margins = (
+                (dx, dy if low > limits[0] else 0, dy if high < limits[1] else 0)
+                if amount
+                else None
+            )
+            roi.update()
             roi.setRect(a, low, b - a, high - low)
         self.info.setText(
             f"{a:.3f}–{b:.3f} s   {v.frequency[0]:.0f}–{v.frequency[1]:.0f} Hz   {v.stereo[0]:+.2f} to {v.stereo[1]:+.2f}"
@@ -276,9 +322,13 @@ class Window(W.QMainWindow):
         )
         e = self.edits.currentData()
         method = self.method.currentData()
+        feather = self.feather.value() / 100
         self.job(
             lambda: self.editor.play(
-                *args, restoration_method=method, replace_id=e.id if e else None
+                *args,
+                feather=feather,
+                restoration_method=method,
+                replace_id=e.id if e else None,
             )
         )
 
@@ -289,15 +339,18 @@ class Window(W.QMainWindow):
             self.session.selection = e.selection
             self.strength[0].setValue(e.removal)
             self.strength[1].setValue(e.restoration)
+            self.feather.setValue(round(e.feather * 100))
             self.draw()
 
         else:
             self.method.setCurrentIndex(0)
             self.strength[0].setValue(1)
             self.strength[1].setValue(0.5)
+            self.feather.setValue(0)
 
     def change(self, action):
         method = self.method.currentData()
+        feather = self.feather.value() / 100
         if not self.sid:
             return
         e = self.edits.currentData()
@@ -306,11 +359,15 @@ class Window(W.QMainWindow):
 
         def apply():
             if action == "commit":
-                self.editor.commit_edit(sid, *args, restoration_method=method)
+                self.editor.commit_edit(
+                    sid, *args, feather=feather, restoration_method=method
+                )
             elif not e:
                 raise ValueError("Choose an edit first")
             elif action == "update":
-                self.editor.update_edit(sid, e.id, *args, restoration_method=method)
+                self.editor.update_edit(
+                    sid, e.id, *args, feather=feather, restoration_method=method
+                )
             else:
                 self.editor.delete_edit(sid, e.id)
 

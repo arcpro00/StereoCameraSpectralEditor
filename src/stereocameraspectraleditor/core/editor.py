@@ -17,6 +17,12 @@ def bounds(pair, low, high):
     return a, b
 
 
+def validate_feather(value):
+    if not isinstance(value, (int, float)) or not 0 <= value <= 1:
+        raise ValueError("Feather must be between 0 and 1")
+    return float(value)
+
+
 def strengths(removal, restoration):
     if not (0 <= removal <= 1 and 0 <= restoration <= 1):
         raise ValueError("Strengths must be within 0–1")
@@ -140,11 +146,16 @@ class Editor:
             s.revision += 1
         self._warm(s, *s.store.edits.values())
 
-    def _preview(self, s, removal, restoration, method, replace_id):
+    def _preview(self, s, removal, restoration, method, replace_id, feather):
         version(method)
         if replace_id is not None and replace_id not in s.store.edits:
             raise KeyError(replace_id)
-        return (*strengths(removal, restoration), method, replace_id)
+        return (
+            *strengths(removal, restoration),
+            method,
+            validate_feather(feather),
+            replace_id,
+        )
 
     def play(
         self,
@@ -156,6 +167,7 @@ class Editor:
         restoration=0,
         *,
         restoration_method=MEDIAN,
+        feather=0.0,
         replace_id=None,
     ):
         if mode not in ("original", "edited", "solo", "inverse", "preview"):
@@ -166,7 +178,9 @@ class Editor:
             s,
             *interval(s.meta, start, end),
             mode,
-            self._preview(s, removal, restoration, restoration_method, replace_id),
+            self._preview(
+                s, removal, restoration, restoration_method, replace_id, feather
+            ),
         )
 
     def stop(self):
@@ -199,6 +213,7 @@ class Editor:
         restoration=0,
         *,
         restoration_method=MEDIAN,
+        feather=0.0,
         replace_id=None,
     ):
         s = self.sessions[sid]
@@ -210,7 +225,7 @@ class Editor:
                     v.end,
                     "preview",
                     self._preview(
-                        s, removal, restoration, restoration_method, replace_id
+                        s, removal, restoration, restoration_method, replace_id, feather
                     ),
                     v,
                 )
@@ -225,6 +240,7 @@ class Editor:
         restoration=0,
         *,
         restoration_method=MEDIAN,
+        feather=0.0,
     ):
         s = self.sessions[sid]
         with s.lock:
@@ -232,6 +248,7 @@ class Editor:
                 self._selection(s, selection),
                 *strengths(removal, restoration),
                 method=restoration_method,
+                feather=validate_feather(feather),
             )
             s.invalidate(e)
         self._warm(s, e)
@@ -252,6 +269,7 @@ class Editor:
         enabled=None,
         *,
         restoration_method=None,
+        feather=None,
     ):
         s = self.sessions[sid]
         with s.lock:
@@ -269,6 +287,7 @@ class Editor:
                 *params,
                 enabled,
                 i,
+                feather=old.feather if feather is None else validate_feather(feather),
                 method=old.restoration_method
                 if restoration_method is None
                 else restoration_method,
