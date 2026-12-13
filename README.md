@@ -178,3 +178,51 @@ PyInstaller builds a windowed app, and the build script verifies the archive
 by extracting it and running an offscreen test with simulated audio output.
 Generated app, ZIP and SHA-256 files in dist/ are replaced on rebuild.
 Tested on macOS 14.7.8 arm64. No Intel build is included.
+
+## Choosing an advanced repair
+
+Select an edit, choose a restoration method and use **Preview** before
+clicking **Update**. Keep Restore above zero to hear reconstruction.
+Spectral Inpainting remains the default. Old boxes keep their methods.
+
+- **Phase-Refined Inpainting** blends multiple window sizes and aligns
+  predictions from both sides. Try it where a repair sounds hollow.
+- **Harmonic Inpainting** also follows surviving pitches. For a sustained
+  note or vibrato, select the damaged partials while leaving the fundamental
+  outside the frequency box. Place time boundaries in clean audio.
+
+Both methods use full quality during preview. Stop cancels preparation.
+The percentage tracks the requested chunks scanned, not remaining time.
+A long repair or overlapping edits may take several seconds. On changing
+chords, strong percussion, or a missing fundamental the simpler methods
+may sound better. Harmonic matching is local and cannot isolate every
+instrument or recover notes absent from all available context.
+
+For the Python API use `restoration_method="phase refined"` or
+`restoration_method="harmonic"`. Run `uv run python benchmarks/restoration.py`
+to compare mean squared error and preview milliseconds on synthetic tones.
+Use `uv run python benchmarks/playback.py --harmonic` for paced playback.
+Older builds cannot load edits using versions 3 and 4.
+
+## Matching the volume of a repair
+
+Select a box, choose an inpainting method, and preview with **Restore at 1**
+and **Auto Match** checked. Auto Match estimates musical levels from nearby
+audio. If a dip remains, try **Restore Gain** at +1 or +2 dB. Click Update
+to save that box. A peak warning means the output exceeded digital full
+scale. Reduce gain and audition again. Export does not automatically limit peaks.
+
+New desktop edits start with Auto Match enabled and 0 dB trim. Existing
+boxes keep their previous sound until you change them. Temporal Median
+does not use either control. Matching adjusts only the predicted signal.
+Restore still scales that signal, so 0.5 applies about −6 dB. With Auto Match
+off, +6 dB approximately doubles the prediction. Automatic correction is
+limited to ±9 dB and the combined adjustment to ±12 dB. Gain cannot replace
+missing notes or correct destructive cancellation everywhere.
+
+Python callers can pass auto_match (bool) and restore_gain_db (−12 to +12)
+to play in preview mode, preview_edit, commit_edit and update_edit. For
+compatibility omitted values default to False and 0 dB in the API. Updates
+retain omitted settings. Reopen saved projects with this build because older
+builds may not recognize the additional JSON fields. Use
+`uv run python benchmarks/playback.py --match` for simulated playback.

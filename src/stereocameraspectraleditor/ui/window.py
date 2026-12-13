@@ -7,7 +7,7 @@ from PySide6 import QtWidgets as W
 
 from ..core.dsp import WINDOW, overview
 from ..core.editor import Editor
-from ..core.store import MEDIAN, PAINT
+from ..core.store import HARMONIC, MEDIAN, PAINT, PHASE
 
 
 class SelectionBox(W.QGraphicsRectItem):
@@ -125,7 +125,28 @@ class Window(W.QMainWindow):
         self.method = W.QComboBox()
         self.method.addItem("Spectral Inpainting", PAINT)
         self.method.addItem("Temporal Median", MEDIAN)
+        self.method.addItem("Phase-Refined Inpainting", PHASE)
+        self.method.addItem("Harmonic Inpainting", HARMONIC)
+        for i, tip in enumerate(
+            (
+                "Predict from nearby spectral frames",
+                "Suppress brief transients",
+                "Align phase across multiple resolutions",
+                "Track sustained notes using surviving harmonics",
+            )
+        ):
+            self.method.setItemData(i, tip, C.Qt.ItemDataRole.ToolTipRole)
         methods.addWidget(self.method)
+        self.auto_match = W.QCheckBox("Auto Match")
+        self.auto_match.setChecked(True)
+        methods.addWidget(self.auto_match)
+        methods.addWidget(W.QLabel("Restore Gain"))
+        self.gain = W.QDoubleSpinBox()
+        self.gain.setRange(-12, 12)
+        self.gain.setSingleStep(0.5)
+        self.gain.setSuffix(" dB")
+        methods.addWidget(self.gain)
+        self.method.currentIndexChanged.connect(self.level_controls)
         methods.addStretch()
         button(methods, "Apply method to all restorations", self.bulk)
         controls = row()
@@ -177,7 +198,14 @@ class Window(W.QMainWindow):
             except Exception as exc:  # noqa: BLE001 - surface worker failures in the status bar
                 self.statusBar().showMessage(str(exc))
         p = self.editor.player
-        self.buffering.setText("Preparing audio…" if p.preparing else "")
+        self.buffering.setText(
+            f"Preparing audio… {p.progress:.0%}" if p.preparing else ""
+        )
+        if self.sid in self.editor.sessions and self.session.overload:
+            self.session.overload = False
+            self.statusBar().showMessage(
+                "Peak above 0 dBFS — lower Restore Gain to avoid clipping", 10000
+            )
         if p.error:
             self.statusBar().showMessage(str(p.error))
             p.error = None
@@ -323,14 +351,23 @@ class Window(W.QMainWindow):
         e = self.edits.currentData()
         method = self.method.currentData()
         feather = self.feather.value() / 100
+        levels = {
+            "auto_match": self.auto_match.isChecked() and method != MEDIAN,
+            "restore_gain_db": self.gain.value() if method != MEDIAN else 0,
+        }
         self.job(
             lambda: self.editor.play(
                 *args,
                 feather=feather,
+                **levels,
                 restoration_method=method,
                 replace_id=e.id if e else None,
             )
         )
+
+    def level_controls(self):
+        for widget in (self.auto_match, self.gain):
+            widget.setEnabled(self.method.currentData() != MEDIAN)
 
     def load_edit(self):
         e = self.edits.currentData()
@@ -340,6 +377,8 @@ class Window(W.QMainWindow):
             self.strength[0].setValue(e.removal)
             self.strength[1].setValue(e.restoration)
             self.feather.setValue(round(e.feather * 100))
+            self.auto_match.setChecked(e.auto_match)
+            self.gain.setValue(e.restore_gain_db)
             self.draw()
 
         else:
@@ -347,10 +386,16 @@ class Window(W.QMainWindow):
             self.strength[0].setValue(1)
             self.strength[1].setValue(0.5)
             self.feather.setValue(0)
+            self.auto_match.setChecked(True)
+            self.gain.setValue(0)
 
     def change(self, action):
         method = self.method.currentData()
         feather = self.feather.value() / 100
+        levels = {
+            "auto_match": self.auto_match.isChecked() and method != MEDIAN,
+            "restore_gain_db": self.gain.value() if method != MEDIAN else 0,
+        }
         if not self.sid:
             return
         e = self.edits.currentData()
@@ -360,13 +405,18 @@ class Window(W.QMainWindow):
         def apply():
             if action == "commit":
                 self.editor.commit_edit(
-                    sid, *args, feather=feather, restoration_method=method
+                    sid, *args, feather=feather, **levels, restoration_method=method
                 )
             elif not e:
                 raise ValueError("Choose an edit first")
             elif action == "update":
                 self.editor.update_edit(
-                    sid, e.id, *args, feather=feather, restoration_method=method
+                    sid,
+                    e.id,
+                    *args,
+                    feather=feather,
+                    **levels,
+                    restoration_method=method,
                 )
             else:
                 self.editor.delete_edit(sid, e.id)

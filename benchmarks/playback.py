@@ -48,8 +48,9 @@ def run(path, n, overlap):
             i,
             app.set_selection(i, a, b, (300, 4000)),
             restoration=0.5,
+            auto_match="--match" in sys.argv,
             feather=0.5 if "--feather" in sys.argv else 0,
-            restoration_method="inpainting",
+            restoration_method="harmonic" if "--harmonic" in sys.argv else "inpainting",
         )
     app._cancel_warm()
     tracemalloc.start()

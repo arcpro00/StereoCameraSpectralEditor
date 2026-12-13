@@ -5,14 +5,16 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from subprocess import run
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 from threading import RLock
 
 import numpy as np
 import soundfile as sf
 
-from .dsp import CONTEXT, HOP, anchor, component
-from .store import PAINT, Edit, EditStore, Selection, version
+from . import advanced as adv
+from .dsp import CONTEXT, HOP, anchor, component, gaussian_ramp
+from .levels import reference
+from .store import ADVANCED, PAINT, Edit, EditStore, Selection, version
 
 cancel_processing = ContextVar("cancel_processing", default=None)
 
@@ -84,21 +86,58 @@ class Session:
         self.selection = Selection(0, m.frames, (0, m.rate / 2), (-1, 1))
         self.cache = OrderedDict()
         self.lock = RLock()
+        self.overload = False
         self.revision = 0
         self.anchors = OrderedDict()
+        self.repairs = OrderedDict()
+        self.spill = None
+        self.offsets = {}
+
+    def clear_repairs(self):
+        self.repairs.clear()
+        self.offsets.clear()
+        if self.spill is not None:
+            self.spill.close()
+            self.spill = None
+
+    def trim_repairs(self):
+        while len(self.repairs) > 48:
+            key, value = self.repairs.popitem(last=False)
+            if len(key) != 3 or key in self.offsets:
+                continue
+            # Retain only committed tiles on disk, never temporary previews.
+            edit, extra, _ = key
+            if extra or self.store.edits.get(edit.id) != edit:
+                continue
+            if self.spill is None:
+                self.spill = TemporaryFile(dir=self.temp.name)  # noqa: SIM115 - owned until invalidation or session close
+            pos = self.spill.seek(0, 2)
+            np.save(self.spill, value, allow_pickle=False)
+            self.offsets[key] = pos
 
     def close(self):
+        if hasattr(self, "repairs"):
+            self.clear_repairs()
         self.file.close()
         self.temp.cleanup()
 
     def invalidate(self, *changes):
         self.revision += 1
         self.anchors.clear()
+        self.clear_repairs()
         # Later stages may read context from a changed earlier stage.
         for e in changes:
             a, b = e.selection.start, e.selection.end
             for later in sorted(self.store.edits.values(), key=lambda x: x.edit_order):
                 s = later.selection
+                if (
+                    later.enabled
+                    and later.edit_order > e.edit_order
+                    and (later.restoration_method in ADVANCED or later.auto_match)
+                ):
+                    margin = max(adv.TILE + adv.PAD, adv.context(s, self.meta.rate))
+                    if s.start - margin < b and s.end + margin > a:
+                        a, b = min(a, s.start), max(b, s.end)
                 if (
                     later.enabled
                     and later.edit_order > e.edit_order
@@ -123,6 +162,105 @@ class Session:
         self.file.seek(max(0, a))
         x = self.file.read(b - max(0, a), dtype="float32", fill_value=0)
         return np.pad(x, ((max(0, -a), 0), (0, 0))) if a < 0 else x
+
+    def advanced_delta(self, e, left, x, extra, memo):
+        s = e.selection
+        rate = self.meta.rate
+
+        def prior(a, b):
+            lo = a // HOP * HOP
+            return self.process(lo, b, extra, e.edit_order, memo)[a - lo :]
+
+        # A later preview cannot influence the input to this edit.
+        if extra and extra.edit_order >= e.edit_order:
+            extra = None
+        key = (e, extra)
+        out = np.zeros_like(x)
+        for k in range(
+            max(s.start, left) // adv.TILE,
+            (min(s.end, left + len(x)) - 1) // adv.TILE + 1,
+        ):
+            start = k * adv.TILE
+            tile = (e, extra, k)
+            if tile in self.offsets and tile not in self.repairs:
+                self.spill.seek(self.offsets[tile])
+                self.repairs[tile] = np.load(self.spill, allow_pickle=False)
+            if tile not in self.repairs:
+                if key not in self.repairs:
+                    width = (
+                        max(round(0.2 * rate), CONTEXT + HOP)
+                        if e.restoration_method == PAINT
+                        else adv.context(s, rate)
+                    )
+                    a = max(0, s.start - width)
+                    b = min(self.meta.frames, s.end + width)
+                    before = prior(a, s.start) if a < s.start else x[:0]
+                    after = prior(s.end, b) if b > s.end else x[:0]
+                    if e.restoration_method == PAINT:
+                        edges = []
+                        for pos, is_left in (
+                            (s.start // HOP * HOP - CONTEXT, True),
+                            ((s.end + HOP - 1) // HOP * HOP, False),
+                        ):
+                            if 0 <= pos and pos + CONTEXT <= self.meta.frames:
+                                samples = before if is_left else after
+                                offset = pos - (a if is_left else s.end)
+                                edges.append(
+                                    anchor(
+                                        samples[offset : offset + CONTEXT],
+                                        pos,
+                                        rate,
+                                        is_left,
+                                    )
+                                )
+                    else:
+                        edges = {}
+                        for n in adv.SIZES:
+                            pair = (
+                                adv.boundary(before, n, a, True),
+                                adv.boundary(after, n, s.end, False),
+                            )
+                            if any(v is not None for v in pair):
+                                edges[n] = pair
+                    refs = (
+                        (reference(before, True, rate), reference(after, False, rate))
+                        if e.auto_match
+                        else (None, None)
+                    )
+                    self.repairs[key] = edges, refs
+                edges, refs = self.repairs[key]
+                self.repairs.move_to_end(key)
+                if not edges:
+                    self.trim_repairs()
+                    return component(
+                        x, left, rate, s, e.removal, e.restoration, feather=e.feather
+                    )
+                samples = prior(start - adv.PAD, start + adv.TILE + adv.PAD)
+                self.repairs[tile] = adv.repair(
+                    samples,
+                    start - adv.PAD,
+                    rate,
+                    e,
+                    edges,
+                    cancel_processing.get(),
+                    refs,
+                )
+            self.repairs.move_to_end(tile)
+            a = max(left, s.start, start)
+            b = min(left + len(x), s.end, start + adv.TILE)
+            t = np.arange(a, b)
+            d = np.minimum(t - s.start + 1, s.end - t)
+            width = min(max(0.003, 0.04 * e.feather) * rate, (s.end - s.start + 1) // 2)
+            fade = (
+                gaussian_ramp(d, width)
+                if e.feather
+                else np.clip(d / max(1, rate * 0.003), 0, 1)
+            )
+            out[a - left : b - left] = (
+                self.repairs[tile][a - start : b - start] * fade[:, None]
+            )
+            self.trim_repairs()
+        return out
 
     def process(self, a, b, extra=None, limit=None, memo=None):
         if memo is None:
@@ -154,6 +292,18 @@ class Session:
             check = cancel_processing.get()
             if check and check():
                 raise CancelledError
+            if (
+                (
+                    e.restoration_method in ADVANCED
+                    or (e.restoration_method == PAINT and e.auto_match)
+                )
+                and e.removal
+                and e.restoration
+            ):
+                x -= self.advanced_delta(e, left, x, extra, memo)
+                x = x[output_start - left : output_end - left]
+                left = output_start
+                continue
             anchors = None
             if e.restoration_method == PAINT and e.restoration and e.removal:
                 if e.id not in memo:
@@ -186,7 +336,9 @@ class Session:
                 self.meta.rate,
                 e.selection,
                 e.removal,
-                e.restoration,
+                e.restoration * 10 ** (e.restore_gain_db / 20)
+                if anchors and e.restore_gain_db
+                else e.restoration,
                 anchors=anchors,
                 feather=e.feather,
             )
@@ -228,7 +380,7 @@ class Session:
         if mode == "original":
             return self.read(a, b)
         if mode == "preview":
-            removal, restore, method, feather, replace_id = params
+            removal, restore, method, feather, levels, replace_id = params
             order = (
                 self.store.edits[replace_id].edit_order
                 if replace_id is not None
@@ -247,6 +399,7 @@ class Session:
                     method,
                     version(method),
                     feather,
+                    **levels,
                 ),
             )
         if mode in ("solo", "inverse"):
@@ -267,4 +420,7 @@ class Session:
         for k in self.store.span(a, b):
             with self.lock:
                 x = self.chunk(k, mode, selection or self.selection, params)
-            yield x[max(0, a - k * self.size) : b - k * self.size]
+            block = x[max(0, a - k * self.size) : b - k * self.size]
+            if mode in ("edited", "preview") and np.any(abs(block) > 1):
+                self.overload = True
+            yield block

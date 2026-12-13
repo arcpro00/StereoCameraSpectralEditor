@@ -49,12 +49,30 @@ def smoke():
             sid, m = editor.open_session(camera)
             editor.set_selection(sid, 0.5, 1.5)
             edit = editor.commit_edit(
-                sid, restoration_method="inpainting", restoration=0.5, feather=0.5
+                sid,
+                restoration_method="inpainting",
+                restoration=0.5,
+                feather=0.5,
+                auto_match=True,
+                restore_gain_db=1.5,
             )
             editor.close_session(sid)
             editor.open_session(camera)
             if editor.get_edits(sid) != [edit]:
                 raise RuntimeError("Persistence failure")
+            for method in ("phase refined", "harmonic"):
+                editor.update_edit(sid, edit.id, restoration_method=method)
+                audio = editor.preview_edit(
+                    sid,
+                    edit.selection,
+                    restoration_method=method,
+                    restoration=0.5,
+                    replace_id=edit.id,
+                    auto_match=True,
+                    restore_gain_db=1.5,
+                )
+                if not np.isfinite(audio).all():
+                    raise RuntimeError("Invalid restoration")
             output = Output()
             editor.player.output = lambda **kw: output
             editor.play(sid, 0, m.duration)

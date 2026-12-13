@@ -8,6 +8,7 @@ import numpy as np
 import sounddevice as sd
 
 from .audio import cancel_processing
+from .store import ADVANCED
 
 
 class Player:
@@ -40,6 +41,7 @@ class Player:
         self.active = s.id
         self.error = None
         self.preparing = True
+        self.progress = 0
         self.underruns = self.refills = self.peak_frames = 0
         self.started = perf_counter()
         self.thread = Thread(target=self.run, args=(s, b, mode, params), daemon=True)
@@ -89,15 +91,31 @@ class Player:
                     spill = None
                     offsets = {}
                     # Find high-density runs even when preceded by clean audio.
-                    if mode == "edited":
+                    if mode != "original":
                         span = s.store.span(start, b)
                         threshold = min(9, max(4, round(9 * 48000 / rate)))
                         buckets = s.store.buckets
                         for k in span:
                             if cancelled():
                                 return
-                            # Neighboring chunks may depend on the same dense run.
+                            self.progress = (k - span.start) / len(span)
+                            lo = max(start, k * s.size)
+                            hi = min(b, (k + 1) * s.size)
+                            with s.lock:
+                                heavy = any(
+                                    (e.restoration_method in ADVANCED or e.auto_match)
+                                    and e.restoration
+                                    for e in s.store.query(lo, hi)
+                                )
                             if (
+                                mode == "preview"
+                                and (params[2] in ADVANCED or params[4]["auto_match"])
+                                and selection.start < hi
+                                and selection.end > lo
+                            ):
+                                heavy = True
+                            # Neighboring chunks may depend on the same dense run.
+                            if not heavy and (
                                 max(map(len, buckets[max(0, k - 1) : k + 2]))
                                 < threshold
                             ):
@@ -106,9 +124,8 @@ class Player:
                                 spill = files.enter_context(
                                     TemporaryFile(dir=s.temp.name)
                                 )
-                            s.prepare_cluster(k)
-                            lo = max(start, k * s.size)
-                            hi = min(b, (k + 1) * s.size)
+                            if mode == "edited" and not heavy:
+                                s.prepare_cluster(k)
                             x = next(s.blocks(lo, hi, mode, params, selection))
                             offsets[k] = spill.tell()
                             spill.write(x.tobytes())

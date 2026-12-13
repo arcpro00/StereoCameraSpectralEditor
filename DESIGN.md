@@ -194,3 +194,27 @@ Provide an offline, double-clickable Apple Silicon application and a ZIP for
 private testers. Include common camera audio extraction without requiring
 a Python, Homebrew or FFmpeg installation. Preserve the per-user session
 location. Distribute no recordings, user databases or processed caches.
+
+## Advanced restoration choices
+
+Phase-Refined Inpainting estimates continuous spectral phase from several
+resolutions and refines consistency over eight iterations. Harmonic Inpainting
+also uses surviving fundamentals to follow related partials. Missing or
+unreliable harmonic evidence leaves the phase-refined prediction in place.
+Neither method expands a selection. Both honor Remove, Restore and Feather.
+
+Keep Spectral Inpainting as the desktop default. Existing edits retain their
+saved method. Allow individual previews, updates, and explicit bulk conversion
+through the restoration selector. Precompute advanced repairs at full quality
+with cancellable preparation and visible progress. Playback and export share
+the same reconstruction. Dense selections can require seconds of preparation.
+
+## Dynamic level matching
+
+Offer Auto Match and Restore Gain for each inpainting edit, independent of
+Remove, Restore and Feather. Default new desktop edits to matching on with
+zero trim and preserve the original sound of existing boxes. Disable both
+controls for Temporal Median. Estimate musical dynamics from nearby clean
+audio and surviving partials. Adjust only reconstructed components. Link
+channels, taper corrections and warn about output peaks above full scale.
+Target less than 1 dB RMS error on controlled predictable gap fixtures.

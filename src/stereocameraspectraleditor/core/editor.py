@@ -17,6 +17,16 @@ def bounds(pair, low, high):
     return a, b
 
 
+def levels(auto_match, restore_gain_db):
+    if (
+        type(auto_match) is not bool
+        or type(restore_gain_db) not in (int, float)
+        or not -12 <= restore_gain_db <= 12
+    ):
+        raise ValueError("Expected Auto Match boolean and Restore Gain within ±12 dB")
+    return {"auto_match": auto_match, "restore_gain_db": float(restore_gain_db)}
+
+
 def validate_feather(value):
     if not isinstance(value, (int, float)) or not 0 <= value <= 1:
         raise ValueError("Feather must be between 0 and 1")
@@ -143,10 +153,21 @@ class Editor:
             s.store.switch(restoration_method)
             s.cache.clear()
             s.anchors.clear()
+            s.clear_repairs()
             s.revision += 1
         self._warm(s, *s.store.edits.values())
 
-    def _preview(self, s, removal, restoration, method, replace_id, feather):
+    def _preview(
+        self,
+        s,
+        removal,
+        restoration,
+        method,
+        replace_id,
+        feather,
+        auto_match,
+        restore_gain_db,
+    ):
         version(method)
         if replace_id is not None and replace_id not in s.store.edits:
             raise KeyError(replace_id)
@@ -154,6 +175,7 @@ class Editor:
             *strengths(removal, restoration),
             method,
             validate_feather(feather),
+            levels(auto_match, restore_gain_db),
             replace_id,
         )
 
@@ -168,6 +190,8 @@ class Editor:
         *,
         restoration_method=MEDIAN,
         feather=0.0,
+        auto_match=False,
+        restore_gain_db=0.0,
         replace_id=None,
     ):
         if mode not in ("original", "edited", "solo", "inverse", "preview"):
@@ -179,7 +203,14 @@ class Editor:
             *interval(s.meta, start, end),
             mode,
             self._preview(
-                s, removal, restoration, restoration_method, replace_id, feather
+                s,
+                removal,
+                restoration,
+                restoration_method,
+                replace_id,
+                feather,
+                auto_match,
+                restore_gain_db,
             ),
         )
 
@@ -214,6 +245,8 @@ class Editor:
         *,
         restoration_method=MEDIAN,
         feather=0.0,
+        auto_match=False,
+        restore_gain_db=0.0,
         replace_id=None,
     ):
         s = self.sessions[sid]
@@ -225,7 +258,14 @@ class Editor:
                     v.end,
                     "preview",
                     self._preview(
-                        s, removal, restoration, restoration_method, replace_id, feather
+                        s,
+                        removal,
+                        restoration,
+                        restoration_method,
+                        replace_id,
+                        feather,
+                        auto_match,
+                        restore_gain_db,
                     ),
                     v,
                 )
@@ -241,6 +281,8 @@ class Editor:
         *,
         restoration_method=MEDIAN,
         feather=0.0,
+        auto_match=False,
+        restore_gain_db=0.0,
     ):
         s = self.sessions[sid]
         with s.lock:
@@ -249,6 +291,7 @@ class Editor:
                 *strengths(removal, restoration),
                 method=restoration_method,
                 feather=validate_feather(feather),
+                **levels(auto_match, restore_gain_db),
             )
             s.invalidate(e)
         self._warm(s, e)
@@ -270,6 +313,8 @@ class Editor:
         *,
         restoration_method=None,
         feather=None,
+        auto_match=None,
+        restore_gain_db=None,
     ):
         s = self.sessions[sid]
         with s.lock:
@@ -288,6 +333,10 @@ class Editor:
                 enabled,
                 i,
                 feather=old.feather if feather is None else validate_feather(feather),
+                **levels(
+                    old.auto_match if auto_match is None else auto_match,
+                    old.restore_gain_db if restore_gain_db is None else restore_gain_db,
+                ),
                 method=old.restoration_method
                 if restoration_method is None
                 else restoration_method,

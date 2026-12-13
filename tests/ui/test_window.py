@@ -87,3 +87,34 @@ def test_feather(qtbot, tmp_path, source):
     w.change("update")
     qtbot.waitUntil(lambda: w.pending is None)
     assert w.editor.get_edits(w.sid)[0].feather == 0.25
+
+
+def test_advanced_methods(qtbot, tmp_path, source):
+    w = Window(tmp_path / "advanced.db")
+    qtbot.addWidget(w)
+    w.open(source)
+    qtbot.waitUntil(lambda: w.sid is not None)
+    for method in ("phase refined", "harmonic"):
+        w.method.setCurrentIndex(w.method.findData(method))
+        w.change("commit")
+        qtbot.waitUntil(lambda: w.pending is None)
+        w.edits.setCurrentIndex(w.edits.count() - 1)
+        w.load_edit()
+        assert w.method.currentData() == method
+
+
+def test_matching(qtbot, tmp_path, source):
+    w = Window(tmp_path / "levels.db")
+    qtbot.addWidget(w)
+    w.open(source)
+    qtbot.waitUntil(lambda: w.sid is not None)
+    assert w.auto_match.isChecked() and w.gain.value() == 0
+    w.gain.setValue(3)
+    w.auto_match.setChecked(False)
+    w.change("commit")
+    qtbot.waitUntil(lambda: w.pending is None)
+    w.edits.setCurrentIndex(1)
+    w.load_edit()
+    assert w.gain.value() == 3 and not w.auto_match.isChecked()
+    w.method.setCurrentIndex(1)
+    assert not w.gain.isEnabled() and not w.auto_match.isEnabled()

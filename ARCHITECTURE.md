@@ -184,3 +184,48 @@ input and network protocols disabled. The archive contains its sources,
 build flags and third-party notices. Ad-hoc signing, signature verification,
 Mach-O dependency inspection and an isolated offscreen smoke test run locally.
 No changes to the database schema or application storage paths are required.
+
+## Advanced inpainting
+
+The existing method registry adds phase refined (3) and harmonic (4).
+No schema migration is required. Analysis reads earlier edits in order over
+twice the selection duration on each side, clipped to 200 ms through two
+seconds and the available recording. Use Hann windows of 512, 1024, 2048,
+4096 and 8192 frames with 75% overlap where enough samples exist. Use one
+side when necessary and the temporal median path without usable boundaries.
+
+Measure instantaneous frequencies from wrapped inter-frame phase deviations
+shared across channels. Integrate between boundary estimates, distribute
+the residual phase using smoothstep, and lock nearby bins to dominant peaks.
+For harmonic mode, score candidate roots against integer partials, follow
+surviving local ridges outside the selected band and use their phase and
+envelope to adjust confident partial groups. Weight the synthesized signals
+by stability, spectral centroid, onset flux and cross-resolution agreement.
+Project eight times between waveform and the 1024-point editing grid,
+retaining reliable coefficients, target magnitudes and interchannel phase.
+Apply edit strengths and inward feathering once.
+
+Compute 32768-frame tiles with 8192 frames of overlap context on each side,
+using absolute phase references. Cache up to 48 analysis or tile entries per
+session. Spill evicted committed tiles to a local temporary file. Clear this
+cache on edits and close the file on invalidation or session close. Extend
+dependent chunk invalidation to cover analysis and tile context. Precompute
+affected playback chunks into the temporary playback file before streaming.
+
+## Inpainting level adjustment
+
+The edit parameters JSON adds auto_match and restore_gain_db. Missing keys
+mean false and 0 dB. No schema migration is needed. Cache gain-adjusted
+tiles and their boundary references in the existing repair cache. Include
+matched spectral edits in dependency invalidation and playback preparation.
+
+Use the median of stereo-averaged frame powers over up to 200 ms per edge.
+Interpolate RMS references over the gap and modulate stable partials with
+surviving harmonic envelopes. Compare predicted and reference power inside
+the selection across overlapping half-octave bands. Ignore negligible power
+and halve confidence for one-sided context. Smooth neighboring band gains
+and use 25 ms attack and 150 ms release coefficients over 24 prior hops
+inside each padded tile. Clamp automatic correction to ±9 dB and total
+correction including manual trim to ±12 dB. Apply the same multipliers to
+both channels before restoration strength and mask blending. Median fallback
+without viable reconstruction boundaries receives no compensation.

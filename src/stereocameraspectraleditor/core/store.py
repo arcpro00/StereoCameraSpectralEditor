@@ -7,7 +7,10 @@ from pathlib import Path
 
 MEDIAN = "temporal median"
 PAINT = "inpainting"
-VERSIONS = {MEDIAN: 1, PAINT: 2}
+PHASE = "phase refined"
+HARMONIC = "harmonic"
+ADVANCED = (PHASE, HARMONIC)
+VERSIONS = {MEDIAN: 1, PAINT: 2, PHASE: 3, HARMONIC: 4}
 
 
 def version(method):
@@ -61,6 +64,8 @@ class Edit:
     restoration_method: str = MEDIAN
     version: int = 1
     feather: float = 0.0
+    auto_match: bool = False
+    restore_gain_db: float = 0.0
 
 
 def database(path):
@@ -142,7 +147,16 @@ class EditStore:
         )
 
     def save(
-        self, s, removal, restoration, enabled=True, i=None, method=MEDIAN, feather=0.0
+        self,
+        s,
+        removal,
+        restoration,
+        enabled=True,
+        i=None,
+        method=MEDIAN,
+        feather=0.0,
+        auto_match=False,
+        restore_gain_db=0.0,
     ):
         old = self.edits[i] if i is not None else None
         order = (
@@ -157,7 +171,13 @@ class EditStore:
             *s.frequency,
             *s.stereo,
             json.dumps(
-                {"removal": removal, "restoration": restoration, "feather": feather}
+                {
+                    "removal": removal,
+                    "restoration": restoration,
+                    "feather": feather,
+                    "auto_match": auto_match,
+                    "restore_gain_db": restore_gain_db,
+                }
             ),
             order,
             enabled,
@@ -178,7 +198,17 @@ class EditStore:
         if old:
             self.index(old, True)
         e = Edit(
-            i, s, removal, restoration, order, enabled, method, version(method), feather
+            i,
+            s,
+            removal,
+            restoration,
+            order,
+            enabled,
+            method,
+            version(method),
+            feather,
+            auto_match,
+            restore_gain_db,
         )
         self.index(e)
         return e
